@@ -1,0 +1,285 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 顶层只给只读权限；发布 job 再按需申请 contents/packages 写权限
+permissions:
+  contents: read
+
+# 同一分支串行：避免两次发布同时计算版本号造成冲突；不取消进行中的发布
+concurrency:
+  group: ci-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------
+  # 1. 每次 push / PR 都跑：类型检查 + 全量单测 + 构建 + 启动冒烟
+  # ---------------------------------------------------------------
+  verify:
+    name: 校验（类型检查 · 单测 · 构建 · 启动冒烟）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖（lockfile 严格模式）
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript 类型检查
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: 单元与集成测试（vitest）
+        run: npx vitest run
+
+      - name: 构建产物
+        run: npm run build
+
+      - name: 启动冒烟（独立数据目录 + /healthz）
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/nexus-ci
+          NEXUS_DATA_DIR=/tmp/nexus-ci NEXUS_PORT=8099 NEXUS_LOG_SILENT=1 \
+            node dist/server/main.js > /tmp/nexus-ci.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8099/healthz; then
+              echo
+              echo "冒烟通过"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "启动失败，日志如下：" >&2
+          cat /tmp/nexus-ci.log >&2
+          exit 1
+
+  # ---------------------------------------------------------------
+  # 2. 仅 main 分支：自动计算版本 → 构建产物 → 推送镜像 → 创建 Release
+  # ---------------------------------------------------------------
+  release:
+    name: 发布发行版本（自动递增版本 + GitHub Release + GHCR 镜像）
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write      # 提交版本号、打 tag、创建 Release
+      packages: write      # 推送 ghcr.io 镜像
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      image: ${{ steps.version.outputs.image }}
+    steps:
+      # fetch-depth: 0 才能拿到全部历史 tag 用于版本计算与变更日志
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # 始终以 main 最新提交为发布基线（串行队列中前一次发布的版本提交会在这里被包含进来）
+      - name: 对齐 main 最新提交
+        run: |
+          set -euo pipefail
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --tags --force origin main
+          git checkout -B release origin/main
+          echo "发布基线提交：$(git rev-parse --short HEAD)"
+
+      - name: 计算下一个版本（语义化版本，默认递增 patch；手动升级 package.json 时直接采用）
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="$(node -p "require('./package.json').version")"
+          LATEST="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n1 || true)"
+          bump_patch() {
+            node -e "const p=process.argv[1].split('.').map(Number);p[2]+=1;console.log(p.join('.'))" "$1"
+          }
+          if [ -z "$LATEST" ]; then
+            NEXT="$PKG"; PREV=""
+          elif [ "$PKG" != "$LATEST" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$PKG" | sort -V | tail -n1)" = "$PKG" ]; then
+            NEXT="$PKG"; PREV="v$LATEST"          # 手动升了版本号：直接发布该版本
+          else
+            NEXT="$(bump_patch "$LATEST")"; PREV="v$LATEST"
+          fi
+          TAG="v$NEXT"
+          OWNER_LC="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LC}/nexuscontrol"
+          # 极端情况：目标 tag 已存在（如上次失败后重跑），跳到下一个 patch
+          while git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; do
+            NEXT="$(bump_patch "$NEXT")"; TAG="v$NEXT"; PREV="v$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n1)"
+          done
+          {
+            echo "version=$NEXT"
+            echo "tag=$TAG"
+            echo "prev=$PREV"
+            echo "image=$IMAGE"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## 发布版本：$TAG"
+            echo ""
+            echo "- 上一版本：${PREV:-无（首次发布）}"
+            echo "- 镜像：\`${IMAGE}:${TAG}\`、\`${IMAGE}:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 同步版本号到 package.json / package-lock.json 并推送版本提交
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          npm version "$NEXT" --no-git-tag-version --allow-same-version >/dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- package.json package-lock.json; then
+            echo "package.json 版本已是 $NEXT，无需提交"
+          else
+            git add package.json package-lock.json
+            git commit -m "chore(release): $TAG [skip ci]"
+            REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            for attempt in 1 2 3; do
+              if git push "$REMOTE" "HEAD:main"; then
+                echo "版本提交已推送：$TAG"
+                break
+              fi
+              echo "第 ${attempt} 次推送失败，rebase 后重试…"
+              git fetch "$REMOTE" main
+              git rebase FETCH_HEAD
+              sleep 2
+              if [ "$attempt" = "3" ]; then echo "推送版本提交失败" >&2; exit 1; fi
+            done
+          fi
+
+      - name: 安装依赖并构建
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build
+          echo "构建完成，版本：$(node -p "require('./package.json').version")"
+
+      - name: 打包发行产物（tar.gz + SHA256）
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          STAGE="/tmp/stage/nexuscontrol-${TAG}"
+          rm -rf /tmp/stage && mkdir -p "$STAGE/release"
+          cp -r dist "$STAGE/dist"
+          cp package.json package-lock.json README.md LICENSE "$STAGE/"
+          cp Dockerfile docker-compose.yml compose.infra.yml deploy.sh .env.example .dockerignore "$STAGE/"
+          cp -r docs scripts src "$STAGE/"
+          # 文档里的成品截图体积较大，不打进发行包；需要时看仓库
+          rm -rf "$STAGE/docs/screenshots"
+          cp -r .github "$STAGE/.github"
+          (cd /tmp/stage && tar -czf "nexuscontrol-${TAG}.tar.gz" "nexuscontrol-${TAG}")
+          mkdir -p release
+          mv "/tmp/stage/nexuscontrol-${TAG}.tar.gz" release/
+          (cd release && sha256sum "nexuscontrol-${TAG}.tar.gz" > "nexuscontrol-${TAG}.tar.gz.sha256")
+          ls -lh release
+          cat "release/nexuscontrol-${TAG}.tar.gz.sha256"
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送 Docker 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}
+            ${{ steps.version.outputs.image }}:latest
+          labels: |
+            org.opencontainers.image.title=NexusControl
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 生成变更日志
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          RANGE="HEAD"
+          if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
+            RANGE="${PREV}..HEAD"
+          fi
+          git log --no-merges --pretty=format:'- %s (`%h`)' "$RANGE" | grep -v 'chore(release):' > /tmp/changes.md || true
+          [ -s /tmp/changes.md ] || echo '- 维护性变更' > /tmp/changes.md
+          {
+            echo "## 本次变更"
+            echo ""
+            cat /tmp/changes.md
+            echo ""
+            echo ""
+            echo "## 发行产物"
+            echo ""
+            echo "- 源码+构建产物：\`nexuscontrol-${TAG}.tar.gz\`（附 \`.sha256\` 校验文件）"
+            echo "- 容器镜像：\`${{ steps.version.outputs.image }}:${TAG}\`（同时更新 \`:latest\`）"
+            echo ""
+            echo "## 部署方式"
+            echo ""
+            echo '```bash'
+            echo "# 方式一：Docker 镜像"
+            echo "docker pull ${{ steps.version.outputs.image }}:${TAG}"
+            echo ""
+            echo "# 方式二：发行包 + 一键部署脚本"
+            echo "tar -xzf nexuscontrol-${TAG}.tar.gz && cd nexuscontrol-${TAG}"
+            echo "cp .env.example .env && ./deploy.sh up"
+            echo '```'
+            echo ""
+            echo "## 校验"
+            echo ""
+            echo '```bash'
+            echo "sha256sum -c nexuscontrol-${TAG}.tar.gz.sha256"
+            echo '```'
+            echo ""
+            echo "> 本版本由 GitHub Actions 自动构建并发布（触发提交 \`${{ github.sha }}\`）。"
+          } > /tmp/release-notes.md
+
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，幂等更新资产与说明"
+            gh release edit "$TAG" --title "NexusControl $TAG" --notes-file /tmp/release-notes.md
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* \
+              --target "$(git rev-parse HEAD)" \
+              --title "NexusControl $TAG" \
+              --notes-file /tmp/release-notes.md \
+              --latest
+          fi
+          echo "Release URL: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          echo "### 发布完成：$TAG" >> "$GITHUB_STEP_SUMMARY"

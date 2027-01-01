@@ -1,5 +1,8 @@
 # NexusControl
 
+[![CI & Release](https://github.com/tyz2028/nexuscontrol/actions/workflows/release.yml/badge.svg)](https://github.com/tyz2028/nexuscontrol/actions/workflows/release.yml)
+[![Latest Release](https://img.shields.io/github/v/release/tyz2028/nexuscontrol?display_name=tag)](https://github.com/tyz2028/nexuscontrol/releases/latest)
+
 自托管 Agent 控制台——**控制层，不是渲染层**。把 Agent 基础设施（模型路由、多 Agent 编排、权限矩阵、凭证与密钥、通知、监控、定时任务、外观与吉祥物）搬进一个可自托管的 Web 控制台，终端 Agent 保持原生能力。
 
 > 状态：阶段 0 → 阶段 13 的核心可运行实现，单元测试 67 项 + Playwright E2E 5 项全绿，Docker 一键部署已验证。未完成部分见下方「阶段完成度」，不粉饰。
@@ -11,11 +14,13 @@
 ### 方式一：Docker 一键部署（阶段 12）
 
 ```bash
-git clone <repo> && cd nexuscontrol
+git clone https://github.com/tyz2028/nexuscontrol.git && cd nexuscontrol
 cp .env.example .env          # 按需修改 NEXUS_PORT / NEXUS_ADMIN_PASSWORD / NEXUS_BIND
 ./deploy.sh up                # 构建镜像并启动，等待 /healthz 通过
 # 打开 http://localhost:8080
 ```
+
+> 也可以直接使用自动发布的发行版：到 [Releases](https://github.com/tyz2028/nexuscontrol/releases/latest) 下载 `nexuscontrol-vX.Y.Z.tar.gz`（附 `.sha256`），或 `docker pull ghcr.io/tyz2028/nexuscontrol:vX.Y.Z`。
 
 - 默认只绑定 `127.0.0.1:8080`；设 `.env` 的 `NEXUS_BIND=0.0.0.0` 时**必须**同时设置 `NEXUS_ADMIN_PASSWORD`（至少 10 位且含字母与数字），否则 `deploy.sh` 与进程都会拒绝启动。
 - `NEXUS_ADMIN_PASSWORD` 只用于非交互初始化：设置后跳过首次启动向导并记审计日志；初始化的主密码仅首次生效，之后在控制台内修改（re-key）。
@@ -31,6 +36,10 @@ npm run build && npm start
 ```
 
 首次访问进入设置向导：选择「本地使用」→ 设置主密码 → 保存**恢复密钥**（只显示一次）→ 进入总览。
+
+### 自动发布
+
+每次向 `main` 推送代码，GitHub Actions 会自动跑校验、递增版本号、打包 `nexuscontrol-vX.Y.Z.tar.gz`、推送 GHCR 镜像并创建 GitHub Release（无需手动打 tag，也无需配置个人令牌）。版本策略、产物说明与回滚方式见 [`docs/ci-cd.md`](docs/ci-cd.md)。
 
 ### 测试与压测
 
@@ -96,6 +105,8 @@ docs/architecture.md    进程边界、ER 草图、状态机、API 概览
 docs/audit-log.md       审计日志格式、保留期限、查询接口
 docs/deployment.md      部署、TLS 终止、反代信任边界、故障排查
 docs/loadtest-report.md 压测报告（ADR-010）
+docs/ci-cd.md           CI/CD 与自动发布（版本策略、产物、Secrets、回滚）
+.github/workflows/      release.yml：校验 + 自动发布（Release + GHCR）
 src/server/             后端（TypeScript，ESM）
   app.ts                路由/中间件/SSE/静态资源
   db.ts                 迁移、WAL、单写者写队列

@@ -18,6 +18,16 @@ import { ModelGateway, GatewayError, ModelRoute, ThinkingDepth } from './gateway
 import { PermissionService, PermissionError } from './permissions.js';
 import { Orchestrator, Persona } from './orchestrator.js';
 import { UIService } from './uiconfig.js';
+
+/** 服务版本号：直接读取 package.json，发布流水线 bump 版本后自动生效（/healthz、/api/auth/status） */
+const SERVICE_VERSION: string = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: string };
+    return pkg.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
 import { BackupService } from './backup.js';
 import { collectMetrics } from './metrics.js';
 import { SchedulerService } from './scheduler.js';
@@ -193,7 +203,7 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
 
   // ---------------- 公共 / 认证路由 ----------------
   router.add('GET', '/healthz', 'public', (ctx) => {
-    ctx.jsonRes(200, { status: 'ok', service: 'nexuscontrol', version: '0.1.0', mode: cfg.mode, time: nowIso() });
+    ctx.jsonRes(200, { status: 'ok', service: 'nexuscontrol', version: SERVICE_VERSION, mode: cfg.mode, time: nowIso() });
   });
 
   router.add('GET', '/api/auth/status', 'public', (ctx) => {
@@ -202,7 +212,7 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
       initialized: auth.isInitialized(),
       needsSetup: !auth.isInitialized(),
       mode: cfg.mode,
-      version: '0.1.0',
+      version: SERVICE_VERSION,
       defaultCredentials: false,
       config: publicConfig(cfg),
     });
