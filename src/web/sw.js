@@ -1,6 +1,6 @@
 /* NexusControl PWA Service Worker：应用壳缓存 + 离线兜底（API 永不缓存） */
-const CACHE = 'nexuscontrol-shell-v4';
-const SHELL = ['/', '/assets/styles.css', '/assets/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'nexuscontrol-shell-v5';
+const SHELL = ['/', '/assets/styles.css', '/assets/app.js', '/assets/cloud-pool.js', '/assets/v040.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

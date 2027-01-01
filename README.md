@@ -10,7 +10,7 @@
 
 自托管 Agent 控制台——**控制层，不是渲染层**。把 Agent 基础设施（模型路由、多 Agent 编排、权限矩阵、凭证与密钥、通知、监控、定时任务、插件运行时、内网穿透、远程节点、Web 终端、外观与吉祥物）搬进一个可自托管的 Web 控制台，终端 Agent 保持原生能力。
 
-> 状态：v0.3.0。单元/集成测试 88 项、Playwright E2E 15 项全绿；支持 npm（服务端 / 轻客户端）/ GHCR Docker 镜像一键拉取 / deb / rpm / Linux 预构建包 / Windows 安装器与便携包 / macOS / Android 内置运行时 APK / iOS / 鸿蒙（ArkTS 源码）/ PWA。产品介绍页已部署到 GitHub Pages：<https://tyz2028.github.io/nexuscontrol/>。
+> 状态：v0.4.0。单元/集成测试 100 项、Playwright E2E 20 项全绿；支持 npm（服务端 / 轻客户端）/ GHCR Docker 镜像一键拉取 / deb / rpm / Linux 预构建包 / Windows 安装器与便携包 / macOS / Android 内置运行时 APK / iOS / 鸿蒙（ArkTS 源码）/ PWA。产品介绍页已部署到 GitHub Pages：<https://tyz2028.github.io/nexuscontrol/>。
 
 ---
 
@@ -29,9 +29,13 @@ docker run -d --name nexuscontrol -p 8080:8080 -v nexus-data:/data ghcr.io/tyz20
 
 ```bash
 npm install -g nexuscontrol
-nexuscontrol                 # 等同 nexuscontrol server，默认 0.0.0.0:8080
-nexuscontrol server --port 9000 --bind 0.0.0.0   # 自定义端口与监听地址
+nexuscontrol                 # 默认后台守护启动（不再前台刷屏），0.0.0.0:8080
+nexuscontrol status          # 查看后台进程与运行状态
+nexuscontrol logs -n 100     # 查看最近 100 行日志（加 -f 持续跟踪）
+nexuscontrol stop            # 停止后台服务
 ```
+
+- **v0.4.0 起默认后台运行**：CLI 直接执行 `nexuscontrol` / `nexuscontrol server` 会作为脱离终端的守护进程在后台启动，父进程立即返回，PID 与日志保存在数据目录（默认 `~/.nexuscontrol/nexus-server.pid` 和 `nexus-server.log`）。需要在前台运行调试时加 `--foreground`（Docker / systemd / 安卓本地运行时均已默认带 `--foreground`）。完整命令表见下文「后台守护命令」。`npm start` 与 Docker 默认保持前台运行以便容器编排托管。
 
 - **默认账号**：用户名 `root`，密码 `123456`（首次启动自动初始化）。登录后顶部有黄色安全横幅提醒改密，可在「设置与安全」同时修改用户名与强密码（不少于 10 位，含字母和数字）。也可在 `docker run` 时加 `-e NEXUS_ADMIN_PASSWORD='你的强密码123'` 预置强密码跳过默认凭据。
 - **默认凭据开关**：如需恢复「无默认凭据、首次访问强制设密码」向导，设置环境变量 `NEXUS_DEFAULT_CREDENTIALS=0`。此模式下非回环绑定必须配 `NEXUS_ADMIN_PASSWORD` 强密码，否则拒绝启动。
@@ -60,7 +64,6 @@ irm https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.
 ```
 
 ### 全平台安装包
-### 全平台安装包
 
 每次发布都会在 [Releases](https://github.com/tyz2028/nexuscontrol/releases/latest) 附上全平台产物与 `checksums.txt`：
 
@@ -87,6 +90,13 @@ irm https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.
 
 | 模块 | 入口 | 说明 |
 | --- | --- | --- |
+| **v0.4.0 后台守护启动** | CLI / 任意终端 | 默认后台脱离终端运行、日志写文件不刷屏，配套 `status` / `logs [-f]` / `stop` / `restart`；Docker、systemd、安卓与 `npm start` 使用 `--foreground` 正确托管 |
+| **v0.4.0 智能体接管中心** | 智能体接管 | 19 个编码 Agent 目录扫描；覆盖 Codex、Claude Code、ZCode、CodeBuddy、DeepSeek Harness、OpenCode 等；支持会话隔离接管（不碰原配置）、原生配置写入（字节快照备份 + 一键恢复 + `nexuscontrol restore-providers` 离线恢复）、CLI/ACP 后台拉起、一键安装 CLI；工具级模型网关保留 tool_calls / tool_use / Responses function_call |
+| **v0.4.0 常驻 BOT 协作** | BOT 协作 | BOT 是接管其他编码智能体的常驻智能体：独立 `SOUL.md`/`MEMORY.md`、目录白名单 realpath 防越权、挂载技能正文注入、CLI/ACP/内置网关三种后端；`/handoff` 自主接力默认需 Grant 授权并记审计（用户显式 `/handoff` 可直接执行）、多 BOT 群组四模式、跨机 HTTP 委派、定时计划、Webhook 与 Telegram 渠道 |
+| **v0.4.0 插件双市场** | 插件市场 | 12 款零权限原生工具离线一键安装即调；Octopus 官方在线市场（`octoterm.si` 36+ 插件/主题）中文简介/分类/搜索/一键安装，SHA-256 强校验 + 防 Zip Slip，官方 ESM 插件在 `vm.SourceTextModule` 沙箱桥内运行 MCP 工具，主题包一键写入外观中心并全局应用 |
+| **v0.4.0 工作技能库** | 工作技能 | 对齐 Octopus `SKILL.md` 规范，12 个内置技能一键安装，支持新建编辑、URL/GitHub 目录/zip/tar.gz 导入（可选 SHA-256 与私有仓库 Token），原子同步到 Claude Code、Codex、CodeBuddy、ZCode、Cursor、Gemini、Copilot、Agents 等 8 个技能目录 |
+| **v0.4.0 GitHub 与 Git 工作台** | GitHub | PAT 加密连接（DEK 加密存凭证表，不落明文）与 OAuth 设备码登录；仓库/Issues/PR/Actions/Releases 全流程操作；本地 `git clone`（Token 经 extraheader 环境变量注入，绝不写入 `.git/config` 或 argv）、分支/提交/Worktree/文件编辑；GitHub Webhook HMAC 验签自动触发指定 BOT |
+| **v0.4.0 Vercel 与 Cloudflare** | 云部署适配 | 根目录 `vercel.json` + `api/index.ts` Serverless 流式反向代理（一键导入按钮 + `NEXUS_SERVER_URL` 指引）；`deploy/cloudflare/` Workers + D1 + Web Crypto 边缘版（PBKDF2 登录、AES-GCM Key 加密、OpenAI/Anthropic 模型网关与 SSE、Octopus 代理、内置网页控制台、Actions 一键部署工作流）；支持 Cloudflare Containers 跑完整镜像 |
 | 服务端 / 轻客户端分离 | CLI 子命令 `server` / `client` | 服务端一体化部署默认绑定 0.0.0.0、root/123456 引导登录后可改；轻客户端只跑静态壳与反向代理，地址+用户名+密码登录任意机器 |
 | Octopus 原生登录与云主机 | 云主机 | P-256 ECDSA 设备签名原生登录章鱼终端（设备码 / 邮箱验证码 / OAuth / Token 导入），云主机列表、开关机、创建、预览链接、接入 Octopus AI 网关 |
 | 额度池 | 额度池 | 聚合 Octopus 钱包积分与本地各模型供应商用量/配额，支持手动维护总额度与单位 |
@@ -113,6 +123,14 @@ irm https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.
 界面：默认清亮白主题（#F5F8FC + #2679D8），保留深空黑 / 午夜紫 / Fluent 云母 / Mochi 软糖等主题；桌面左侧导航可收起 + 右侧内容区，移动端（≤820px）底部 Tab；中/英文切换。
 
 ### 界面截图
+
+| **智能体接管中心** | **插件双市场** |
+| --- | --- |
+| ![智能体接管](docs/screenshots/18-agents.png) | ![插件市场](docs/screenshots/19-market.png) |
+| **BOT 常驻团队** | **工作技能库** |
+| ![BOT 团队](docs/screenshots/20-bots.png) | ![工作技能](docs/screenshots/21-skills.png) |
+| **GitHub 连接与 Git 工作台** | **移动端插件市场** |
+| ![GitHub](docs/screenshots/22-github.png) | ![移动端市场](docs/screenshots/23-mobile-market.png) |
 
 | 总览 | 插件运行时与市场 |
 | --- | --- |
@@ -274,3 +292,79 @@ tests/e2e/                  Playwright（11 项）
 ## 许可证
 
 [MIT](LICENSE)
+
+---
+
+## v0.4.0 详细使用手册
+
+### 后台守护命令表
+
+| 命令 | 作用 |
+| --- | --- |
+| `nexuscontrol` 或 `nexuscontrol server` | **默认后台启动**服务端守护进程（默认 `0.0.0.0:8080`），父进程立即退出，日志写入 `<dataDir>/nexus-server.log` |
+| `nexuscontrol server --port 9000 --bind 127.0.0.1` | 指定端口与监听地址后台启动 |
+| `nexuscontrol server --foreground`（或 `--port 0`） | 前台运行，日志输出到当前终端（供 systemd / Docker / 调试使用） |
+| `nexuscontrol status` | 检查 PID 存活状态、PID 文件与日志大小、输出最近几行日志；未运行退出码为 3 |
+| `nexuscontrol logs -n 200` / `nexuscontrol logs -f` | 查看日志末尾 / 500ms 轮询持续跟踪日志 |
+| `nexuscontrol stop` | 优先停止整个后台进程组（`SIGTERM`），8 秒未退出自动升级 `SIGKILL` 清理残留子进程 |
+| `nexuscontrol start` | 等同后台启动（兼容习惯用法） |
+| `nexuscontrol client --daemon --server http://<服务端>:8080` | 轻客户端以后台守护方式运行 |
+| `nexuscontrol restore-providers` | 无需登录/密码，离线恢复所有「原生配置接管」写入过的客户端配置文件 |
+
+PID 与日志位置跟随 `NEXUS_DATA_DIR`（未设置时默认数据目录）。Dockerfile、`scripts/install.sh` 生成的 systemd 单元、`npm start` 与 Android 本地运行时均已显式传入 `server --foreground`，避免与容器/系统服务管理器发生「双重后台化」冲突。
+
+### 智能体接管（Agent Takeover）
+
+- 侧栏「**智能体接管**」实时显示 19 个编码工具的已安装/未安装状态、版本号与可执行文件路径。
+- **隔离会话接管（默认推荐）**：点击「隔离接管预览」可查看脱敏后的环境变量（Token 显示 `********`）与隔离配置文件路径；点击「拉起会话」或展开卡片内表单即可指定模型供应商、模型、工作目录与 CLI/ACP 模式在后台拉起任务。不会污染你日常的 `~/.claude` 或 `~/.codex`。
+- **原生配置接管**：切到「原生配置接管」标签，选择 Agent 与模型供应商点击写入。支持 Claude Code、Codex、CodeBuddy、ZCode、DeepSeek Harness 等。写入前会完整备份原文件字节与权限，之后可在列表里单个恢复或「一键全部恢复原配置」。Codex 自动写入 `wire_api = "responses"`（新版 Codex 已移除 chat wire_api），Codex 外部终端原生读取 `experimental_bearer_token`。
+- 外部机器也可直接把 `http://<Nexus地址>:8080/v1` 配进任意 OpenAI/Anthropic 兼容工具：NexusControl 网关已升级为工具调用感知桥（`ToolAwareBridge`），保留 OpenAI `tools`/`tool_calls`、Anthropic `tool_use`/`tool_result` 原生透传、跨协议工具块互转，以及 Codex Responses API 与 Chat Completions 之间的工具调用桥接。
+- 详细说明：[docs/agents-and-bots.md](docs/agents-and-bots.md)。
+
+### 工作技能（Skills）与 BOT 常驻团队
+
+- 「**工作技能**」页可一键安装 12 个内置技能，也可粘贴 GitHub 目录链接、原始 `SKILL.md` 链接或压缩包链接导入。安装后在「管理与同步」勾选客户端复选框即可一键写入 8 种工具的技能目录（如 `~/.claude/skills`、`~/.codex/skills`、`~/.codebuddy/skills`、`~/.zcode/skills` 等），支持附加自定义目录。
+- 「**BOT 协作**」页创建的 BOT 是一个**常驻、能接管其他编码智能体的智能体**，而不是聊天框：
+  1. 选择接管目标（如 Codex / Claude Code / CodeBuddy / ZCode / DSH，或内置模型网关）、模板（编码、代码审查、PR、运维巡检、CI 修复、日报）与挂载技能；
+  2. 填写 `workingDir` 和「授权目录白名单」，BOT 只能在这些真实路径内执行；
+  3. 在 BOT 详情里发消息，NexusControl 会把 `SOUL.md` 人格、挂载技能正文与 `MEMORY.md` 记忆一起注入提示词，拉起底层 CLI/ACP 执行任务并把结果回写到对话与记忆里；
+  4. BOT 回复中输出 `/handoff @成员slug 任务` 可发起自主接力——**默认拒绝未授权委派**，必须在「委派授权」里授予 Grant（read_only / workspace / custom）后才会执行并记录审计。你也可以在输入框第一行直接输入 `/handoff @成员 任务` 显式发起委派；
+  5. 支持多 BOT 群组（并行/串行/协调者/独立评审四种模式与 `@成员`/`@everyone` 提及）、跨机器 HTTP 委派、定时计划（间隔分钟或每日 HH:MM）以及 Webhook / Telegram 消息渠道。
+- 详细说明：[docs/agents-and-bots.md](docs/agents-and-bots.md) 与 [docs/plugins-and-skills.md](docs/plugins-and-skills.md)。
+
+### 插件市场（一键安装）
+
+侧栏点「**插件市场**」（或旧「插件运行时」页顶部跳转按钮）即可进入：
+
+- **精选原生工具**：12 款零权限工具（JSON 格式化、CSV 转换、文本 Diff、SHA-256、正则测试、颜色/单位换算、Markdown 大纲、提示词模板、集合运算等）离线秒装，免权限审批，装完点「调用工具」即可使用。
+- **Octopus 官方市场**：自动连 `https://octoterm.si/v1/plugins/catalog` 拉取在线 36+ 插件与主题（支持搜索、分类筛选、下载量与风险标签展示），下载包强制 SHA-256 校验、Zip Slip 防护后安装。官方 ESM 插件在独立子进程的 `vm.SourceTextModule` 沙箱桥中运行（内置官方 `octopus-sdk.js` 桥接层与离线 vendor 副本），支持调用其注册的 MCP 工具；主题插件可一键导入主题色板并全局应用。
+
+### GitHub 连接与 Git 工作台
+
+- 侧栏「**GitHub**」支持两种登录方式：**Personal Access Token**（推荐，Token 用 DEK 加密存库，永不回显明文）与 **OAuth 设备码登录**（填 OAuth App Client ID 生成设备码去 github.com/login/device 授权）。
+- 连接后可浏览/创建仓库、处理 Issues（创建/评论/关闭）、Pull Requests（创建/合并）、查看与重跑 GitHub Actions、创建 Releases。
+- 本地 Git 工作台支持安全 `git clone`（Token 只通过 `http.extraheader` 环境变量传给 git 子进程，`.git/config` 与命令行参数里都没有 Token）、查看状态与分支、提交、Worktree 增删与在线编辑文件，路径严格限制在工作区根目录内。
+- Webhook 地址 `/webhook/github` 支持 `X-Hub-Signature-256` HMAC 验签，可绑定任意 BOT 在收到新 Issue、新 PR、CI 失败或 Push 时自动唤醒处理。
+- 详细说明：[docs/github.md](docs/github.md)。
+
+### 部署到 Vercel 与 Cloudflare Workers / Containers
+
+- **Vercel（一键部署）**：点下方按钮或导入仓库即可部署：
+
+  [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/import?s=https://github.com/tyz2028/nexuscontrol)
+
+  部署后在 Vercel 项目环境变量中添加 `NEXUS_SERVER_URL`（你常驻 NexusControl 源站的 HTTPS 地址），重新部署即可通过 Vercel 域名访问完整控制台与网关。Vercel Functions 无持久本地磁盘和常驻子进程，因此采用「Serverless 反向代理 + 常驻源站」架构。
+- **Cloudflare Workers 边缘版（D1 + Web Crypto）**：仓库内置 `deploy/cloudflare/` 边缘版（Web Crypto PBKDF2 登录、AES-GCM 加密供应商 Key 存 D1、`/v1/chat/completions` 与 `/v1/messages` 原生流式网关、Octopus 代理、内置网页控制台）。
+  - 在 GitHub 仓库 Secrets 配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`（可选 `NEXUS_MASTER_KEY`、`NEXUS_GATEWAY_API_KEY`）后，到 **Actions → Deploy Cloudflare Workers (D1 Edge Edition)** 手动运行即可自动建 D1、跑迁移并上线。
+  - 也可本地执行 `cd deploy/cloudflare && npx wrangler@3 deploy`。
+- **Cloudflare Containers（完整版服务端）**：完整服务端依赖本地 SQLite 与 `child_process`，无法直接放进纯 Worker Isolate；可在 Cloudflare Containers 中直接运行 `ghcr.io/tyz2028/nexuscontrol:v0.4.0` 完整镜像。
+- 详细对比与排障：[docs/cloudflare-and-vercel.md](docs/cloudflare-and-vercel.md)。
+
+### v0.4.0 新增文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/agents-and-bots.md](docs/agents-and-bots.md) | 19 个智能体目录、原生/隔离接管细节、ACP 权限与文件沙箱、BOT 人格/记忆/目录白名单/委派授权/群组/定时与渠道 |
+| [docs/plugins-and-skills.md](docs/plugins-and-skills.md) | 12 个原生工具清单、Octopus 官方市场与 VM 沙箱桥、主题一键应用、SKILL.md 规范与 8 目标同步表 |
+| [docs/github.md](docs/github.md) | PAT 与 OAuth 设备码、Issues/PR/Actions/Releases、Token 不落盘的安全 git 操作与 Worktree、Webhook 触发 BOT |
+| [docs/cloudflare-and-vercel.md](docs/cloudflare-and-vercel.md) | Vercel、Workers Isolate 与 Cloudflare Containers 能力边界、一键按钮、Secrets 配置与 Wrangler 命令 |

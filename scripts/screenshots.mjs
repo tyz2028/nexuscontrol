@@ -17,7 +17,7 @@ fs.mkdirSync(path.join(DATA, 'plugin-dev', 'demo'), { recursive: true });
 fs.writeFileSync(path.join(DATA, 'plugin-dev', 'demo', 'plugin.json'), JSON.stringify({ id: 'demo', name: '日报汇总插件', version: '1.0.0', description: '把当天任务汇总为日报', entry: 'index.js', permissions: [], skills: [{ name: 'daily-report', description: '生成结构化日报' }] }));
 fs.writeFileSync(path.join(DATA, 'plugin-dev', 'demo', 'index.js'), 'module.exports = { tools: { report: async (input) => ({ title: "日报", items: input.items || [] }) } };');
 
-const server = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
+const server = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts', 'server', '--foreground'], {
   cwd: process.cwd(),
   env: { ...process.env, NEXUS_DEFAULT_CREDENTIALS: '0', NEXUS_BIND: '127.0.0.1', NEXUS_DATA_DIR: DATA, NEXUS_PORT: String(PORT), NEXUS_LOG_SILENT: '1', NEXUS_RATE_AUTH_PER_MIN: '10000', NEXUS_RATE_PUBLIC_PER_MIN: '10000' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -99,6 +99,24 @@ async function main() {
   await page.click('.nav [data-view="checkins"]');
   await sleep(600);
   await shot('05-checkins.png');
+  // v0.4.0 新页面种子与截图
+  await apiCall('POST', '/api/market/plugins/nexus.json-format/install', {});
+  await apiCall('POST', '/api/market/plugins/nexus.text-toolkit/install', {});
+  await apiCall('POST', '/api/skill-library/seed', {});
+  await apiCall('POST', '/api/bots', { name: '主力接管 BOT', agentId: 'builtin', templateId: 'coder', soul: '负责接管 Codex / Claude Code 等编码智能体完成开发任务。' });
+  await page.click('.nav [data-view="agents"]');
+  await page.waitForSelector('text=智能体接管中心');
+  await shot('18-agents.png');
+  await page.click('.nav [data-view="market"]');
+  await page.waitForSelector('text=插件市场与生态');
+  await sleep(600);
+  await shot('19-market.png');
+  await page.click('.nav [data-view="bots"]');
+  await page.waitForSelector('text=BOT 常驻智能体团队');
+  await shot('20-bots.png');
+  await page.click('.nav [data-view="skills"]');
+  await page.waitForSelector('text=工作技能');
+  await shot('21-skills.png');
   await page.click('.nav [data-view="plugins"]');
   await page.waitForSelector('tr:has-text("日报汇总插件")');
   await shot('11-plugins.png');
@@ -117,6 +135,11 @@ async function main() {
   await page.click('.nav [data-view="settings"]');
   await page.waitForSelector('form[data-form="change-pw"]');
   await shot('08-settings.png');
+
+  // GitHub 桌面端截图
+  await page.click('.nav [data-view="github"]');
+  await page.waitForSelector('form[data-form="gh-connect-pat"]');
+  await shot('22-github.png');
 
   // 移动端
   const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -139,6 +162,12 @@ async function main() {
   await sleep(400);
   await m.screenshot({ path: path.join(OUT, '15-mobile-ops.png'), fullPage: false });
   console.log('已保存 15-mobile-ops.png');
+
+  await m.click('.tabbar [data-view="market"]');
+  await m.waitForSelector('text=插件市场与生态');
+  await sleep(500);
+  await m.screenshot({ path: path.join(OUT, '23-mobile-market.png'), fullPage: false });
+  console.log('已保存 23-mobile-market.png');
 
   await browser.close();
 }

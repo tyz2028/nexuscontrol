@@ -97,7 +97,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/nexuscontrol/nexus.env
-ExecStart=$exec_path
+ExecStart=$exec_path server --foreground
 Restart=on-failure
 RestartSec=3
 MemoryMax=256M
@@ -141,7 +141,7 @@ User=nexuscontrol
 Group=nexuscontrol
 WorkingDirectory=/var/lib/nexuscontrol
 EnvironmentFile=$env_file
-ExecStart=$exec_path
+ExecStart=$exec_path server --foreground
 Restart=on-failure
 RestartSec=3
 MemoryMax=256M

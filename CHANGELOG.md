@@ -2,6 +2,29 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，每个版本由 GitHub Actions 自动发布到 npm、GitHub Releases 与 GHCR。
 
+## [0.4.0] - 2027-01-01
+
+### 新增（对应用户 6 大需求一次交付）
+
+- **后台守护启动（不再前台刷屏）**：新增 `src/server/daemon.ts` 并接入 CLI。直接运行 `nexuscontrol` 或 `nexuscontrol server` 默认派生脱离终端的后台守护进程并立即返回，自动打印 PID、访问地址、日志路径与停止命令；PID 文件（0600）与 `nexus-server.log` 存于数据目录，识别僵尸进程并轮询 `/healthz` 确认启动就绪。新增 `status`（未运行退出码 3）、`logs`（`--lines/-n` 与 `--follow/-f`）、`stop`（优先进程组 SIGTERM，超时升级 SIGKILL，Windows 用 taskkill）与 `client --daemon`。Dockerfile、`scripts/install.sh`（systemd）、`npm start`、Playwright 与 Android `LocalRuntimeService` 统一改为显式传入 `server --foreground` 由系统托管。
+- **智能体接管中心（参考 Octopus 原生接管实现）**：新增 `agent-catalog.ts`（19 个编码 Agent 规格）、`agent-takeover.ts`、`agent-gateway.ts`、`agent-runner.ts` 与侧栏「智能体接管」页。
+  - 覆盖 Codex、Claude Code、ZCode、CodeBuddy、DeepSeek Harness、OpenCode 及 13 个主流工具的可执行文件扫描、`--version` 探测、ACP 可用性判断与固定安全的一键安装 CLI 任务。
+  - **会话隔离接管**：在 `<dataDir>/agent-homes/` 生成独立配置（Claude `CLAUDE_CONFIG_DIR`/`ANTHROPIC_BASE_URL`、Codex `CODEX_HOME` 强制 `wire_api="responses"` 与 `catalog.json`、ZCode 官方 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` schema、CodeBuddy `models.json`、DSH `DSH_HOME` YAML patches 与 `.env`），预览接口对 Token/Key 全部脱敏。
+  - **原生配置写入与可逆恢复**：按 Octopus 原生格式写入真实配置文件（含 Codex `experimental_bearer_token`、CodeBuddy 按模型 id 替换保留其他模型与原有 TOML MCP 段），写入前备份原始字节快照与权限并记录 SHA-256；支持单个恢复、一键全部恢复，以及无需密码的 `nexuscontrol restore-providers` 离线恢复。
+  - **工具级模型网关 `ToolAwareBridge`**：OpenAI Chat 与 Anthropic Messages 原生透传 tools/tool_calls/tool_use 与 SSE，跨协议双向转换工具块；Codex `/v1/responses` 对支持 Responses 的上游原生透传，其余自动桥接 Chat Completions 并转换回 Responses JSON 或 SSE 事件流；上游返回 JSON 而客户端要求 stream 时自动合成 SSE。
+  - **后台执行器**：支持 CLI 无头（模板占位或 stdin 传提示词）与 ACP v1 stdio ndjson 会话（initialize → session/new → session/prompt，权限请求按只读/允许策略自动应答，`fs/*` 读写强制限制在 cwd 内），输出实时保存并落盘 `<dataDir>/agent-runs/*.log`。
+- **工作技能库（Skills，对齐 Octopus `SKILL.md`）**：新增 `skills.ts` 与侧栏「工作技能」页。12 个内置技能一键安装（单个或全部），支持手动保存用户级/项目级 `SKILL.md`、URL/GitHub 目录链接/zip/tar.gz 导入（SSRF 校验、Zip Slip 防护、可选 SHA-256 与私有仓库 GitHub Token），并原子同步到 Claude、Codex、CodeBuddy、ZCode、Cursor、Gemini、Copilot、Agents 共 8 个技能目录及自定义目录。
+- **常驻 BOT 团队（接管其他智能体的智能体）**：新增 `bots.ts` 与侧栏「BOT 协作」页。独立目录写入 `SOUL.md` 与 `MEMORY.md` 并每次运行从磁盘读取；支持接管指定编码 CLI/ACP（强制 `authorizedRoots` realpath 目录白名单防越权）或内置模型网关（注入 SOUL、记忆摘录与挂载技能正文）；`/handoff` 自主接力默认要求有效 Grant 授权并写审计（用户显式 `/handoff` 可直接执行），支持跨机 HTTP 委派（Bearer Token 鉴权入站）、多 BOT 群组四种协作模式与提及解析、定时计划（间隔分钟/每日 HH:MM，防重入）、Webhook 渠道与 Telegram `getUpdates` 轮询渠道。
+- **插件双市场与 Octopus 官方生态兼容**：升级 `plugins.ts`、新增 `builtin-plugins.ts`、`octo-plugin-host.mjs` 与侧栏「插件市场」页（旧「插件运行时」页顶部也加入口）。12 款零权限原生工具离线一键安装免审批即调；对接 `https://octoterm.si/v1/plugins/catalog` 在线 36+ 插件与主题，支持搜索/分类/权限与风险标签，SHA-256 强校验、同源与 HTTPS 策略、防 Zip Slip 与体积上限。内置官方 `octopus-sdk.js`（附 MITNC-1.1 许可证与 `THIRD_PARTY_NOTICES.md` 及 Node 22 base64 polyfill），在 `--experimental-vm-modules` 子进程的 `vm.SourceTextModule` 沙箱内运行官方 ESM 插件，桥接 storage/config/net.fetch/timer/process 白名单/fs 沙箱/mcp/commands/exports 与主题导入（一键写入外观中心并全局应用）。`GET /api/skills` 保留原插件技能列表语义（新技能库走 `/api/skill-library`），向后兼容。
+- **GitHub 连接与 Git 工作台**：新增 `github.ts` 与侧栏「GitHub」页。支持 PAT（DEK 加密存 `credentials`，验证 `/user` 后入库）与 OAuth Device Flow；支持仓库列表/创建、Issues 创建/评论/关闭、PR 创建/合并、Actions 运行与重跑、Releases 创建；本地 `git clone` 通过 `GIT_CONFIG_*` extraheader 环境变量注入 Token（不出现在 argv 或 `.git/config`），支持状态/分支/提交/Worktree/工作区文件浏览与编辑（路径白名单校验）；`/webhook/github` 对原始 body 做 HMAC-SHA256 验签并可自动触发指定 BOT。
+- **Vercel 与 Cloudflare Workers / Containers 适配**：根目录新增 `vercel.json` 与 `api/index.ts`（流式反向代理到 `NEXUS_SERVER_URL`，透传 Cookie/SSE/方法，缺配置时返回清晰指引页与 JSON 错误码）；新增 `deploy/cloudflare/`（纯 Web 标准 Worker + D1 迁移 SQL + `wrangler.toml` + 内置网页控制台 + 一键部署脚本 + `.github/workflows/deploy-cloudflare.yml` 手动触发工作流），使用 Web Crypto PBKDF2 登录与 AES-GCM 加密供应商 Key，支持 `/v1/models`、`/v1/chat/completions`、`/v1/messages` 网关与 Octopus 代理。
+
+### 测试、文档与体验改进
+
+- 新增 `tests/unit/v040.test.ts`（12 项）与 `tests/e2e/v040.spec.ts`（5 项），修复兼容旧测试：`/api/skills` 继续返回插件技能列表，新技能库 API 统一在 `/api/skill-library`；v0.3.0 E2E 启动参数补 `--foreground`。全量单元测试 **100/100**、Playwright E2E **20/20** 通过。
+- 前端修复工具调用参数草稿在后台异步重绘时被清空的问题（输入实时同步草稿到状态）；原生工具结果若为格式化 JSON 字符串则自动解析美化展示。
+- 新增 `docs/agents-and-bots.md`、`docs/plugins-and-skills.md`、`docs/github.md`、`docs/cloudflare-and-vercel.md`，大幅扩充 `README.md` 使用手册与 `site/index.html`（v0.4.0 新特性卡片、新页面截图、Vercel 一键部署按钮与 Cloudflare 部署说明）。
+
 ## [0.3.0] - 2027-01-01
 
 ### 新增

@@ -51,6 +51,13 @@ import { OctopusService } from './octopus.js';
 import { QuotaPoolService } from './quota.js';
 import { ExternalGateway } from './gateway-external.js';
 import { listPresets } from './providers-presets.js';
+import { AgentTakeoverService } from './agent-takeover.js';
+import { AgentRunnerService } from './agent-runner.js';
+import { SkillService, SKILL_TARGETS } from './skills.js';
+import { BotService } from './bots.js';
+import { GitHubService } from './github.js';
+import { getAgentSpec } from './agent-catalog.js';
+import { spawn } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -112,6 +119,11 @@ export interface App {
   octopus: OctopusService;
   quotaPool: QuotaPoolService;
   externalGateway: ExternalGateway;
+  takeover: AgentTakeoverService;
+  agentRunner: AgentRunnerService;
+  skills: SkillService;
+  bots: BotService;
+  github: GitHubService;
   startedAt: number;
   vault: Map<number, VaultEntry>;
   server: http.Server;
@@ -144,7 +156,7 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   const scheduler = new SchedulerService(db, tasks, orchestrator, notifier, bus);
   const checkins = new CheckinService(db);
   const ingress = new Ingress(cfg);
-  const plugins = new PluginService(db, cfg);
+  const plugins = new PluginService(db, cfg, ui);
   const tunnel = new TunnelService(db, cfg, bus, faults, () => app.port());
   const ssh = new SshService(db);
   const nodes = new NodeService(db);
@@ -162,6 +174,21 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     return first ? { userId: first[0], dek: first[1].dek } : undefined;
   });
   const vault = new Map<number, VaultEntry>();
+  const getFirstVault = () => {
+    const first = vault.entries().next().value as [number, VaultEntry] | undefined;
+    return first ? { userId: first[0], dek: first[1].dek, keyVersion: first[1].keyVersion } : undefined;
+  };
+  const takeover = new AgentTakeoverService(db, cfg, gateway, externalGateway, keys, getFirstVault, () => app.port() || cfg.port);
+  const agentRunner = new AgentRunnerService(cfg, takeover);
+  const skills = new SkillService(db, cfg);
+  const bots = new BotService({ db, cfg, gateway, runner: agentRunner, takeover, skills, getDek: () => getFirstVault()?.dek });
+  const github = new GitHubService({
+    db, cfg, keys,
+    getDek: () => getFirstVault()?.dek,
+    getKeyVersion: () => getFirstVault()?.keyVersion || 1,
+    triggerBot: (botId, prompt) => bots.sendMessage(botId, prompt, { force: true }),
+  });
+  const installJobs = new Map<string, { id: string; agentId: string; command: string; status: string; output: string; startedAt: string; finishedAt: string | null }>();
 
   // ---- 初始化：渠道注册、种子数据、崩溃恢复 ----
   notifier.registerChannel('inapp');
@@ -260,6 +287,11 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     octopus,
     quotaPool,
     externalGateway,
+  takeover,
+  agentRunner,
+  skills,
+  bots,
+  github,
     startedAt,
     vault,
     server: undefined as unknown as http.Server,
@@ -951,6 +983,527 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     { rawBody: true },
   );
 
+
+  // ---------------- v0.4.0：Agent 接管、BOT 协作、技能库、插件双市场、GitHub ----------------
+
+  // 智能体目录与接管
+  router.add('GET', '/api/agents/catalog', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: takeover.scan(), takeovers: takeover.listNativeTakeovers(), installJobs: [...installJobs.values()].slice(0, 20) });
+  });
+
+  router.add('GET', '/api/agents/install-jobs', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: [...installJobs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt)) });
+  });
+
+  router.add('POST', '/api/agents/:id/install', 'api', (ctx) => {
+    requireAuth(ctx);
+    const spec = getAgentSpec(ctx.params.id);
+    if (!spec) throw new HttpError(404, 'AGENT_NOT_FOUND', '未知智能体');
+    const id = uuid('inst');
+    const rec = { id, agentId: spec.id, command: spec.installCommand, status: 'running', output: `$ ${spec.installCommand}\n`, startedAt: nowIso(), finishedAt: null as string | null };
+    installJobs.set(id, rec);
+    const child = spawn(spec.installCommand, { shell: true, cwd: cfg.dataDir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 180_000);
+    timer.unref?.();
+    child.stdout?.on('data', (d: Buffer) => { rec.output = (rec.output + d.toString('utf8')).slice(-30_000); });
+    child.stderr?.on('data', (d: Buffer) => { rec.output = (rec.output + d.toString('utf8')).slice(-30_000); });
+    child.on('error', (e) => { clearTimeout(timer); rec.status = 'error'; rec.output += `\n${e.message}`; rec.finishedAt = nowIso(); });
+    child.on('close', (code) => { clearTimeout(timer); rec.status = code === 0 ? 'done' : 'error'; rec.output += `\n[exit=${code}]`; rec.finishedAt = nowIso(); });
+    ctx.jsonRes(202, { job: rec });
+  });
+
+  router.add('POST', '/api/agents/:id/session-preview', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const preview = await takeover.previewSession({ agentId: ctx.params.id, providerId: ctx.json?.providerId, model: ctx.json?.model, baseUrl: ctx.json?.baseUrl });
+      ctx.jsonRes(200, preview);
+    } catch (err) {
+      throw new HttpError(400, 'SESSION_PREVIEW_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/agents/:id/run', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    try {
+      const run = await agentRunner.start({
+        agentId: ctx.params.id,
+        prompt: String(ctx.json?.prompt || ''),
+        cwd: ctx.json?.cwd ? String(ctx.json.cwd) : undefined,
+        providerId: ctx.json?.providerId ? String(ctx.json.providerId) : undefined,
+        model: ctx.json?.model ? String(ctx.json.model) : undefined,
+        surface: ctx.json?.surface === 'acp' ? 'acp' : 'cli',
+        command: ctx.json?.command ? String(ctx.json.command) : undefined,
+        args: Array.isArray(ctx.json?.args) ? ctx.json!.args.map(String) : undefined,
+        timeoutMs: Number(ctx.json?.timeoutMs) || 300_000,
+        permissionMode: ctx.json?.permissionMode ? String(ctx.json.permissionMode) : undefined,
+      });
+      await audit.log({ requestId: ctx.requestId, actor: String(a.userId), action: 'agent.run', resource: run.id, meta: { agentId: run.agentId, model: run.model } });
+      ctx.jsonRes(201, { run });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'AGENT_RUN_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/agents/runs', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: agentRunner.list() });
+  });
+
+  router.add('GET', '/api/agents/runs/:runId', 'api', (ctx) => {
+    requireAuth(ctx);
+    const r = agentRunner.get(ctx.params.runId);
+    if (!r) throw new HttpError(404, 'RUN_NOT_FOUND', '执行记录不存在');
+    ctx.jsonRes(200, { run: r });
+  });
+
+  router.add('POST', '/api/agents/runs/:runId/stop', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { ok: agentRunner.stop(ctx.params.runId) });
+  });
+
+  router.add('GET', '/api/agents/takeovers', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: takeover.listNativeTakeovers() });
+  });
+
+  router.add('POST', '/api/agents/takeover/native', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const r = await takeover.applyNative({ agentId: String(ctx.json?.agentId || ''), providerId: ctx.json?.providerId, model: ctx.json?.model, homeDir: ctx.json?.homeDir ? String(ctx.json.homeDir) : undefined });
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'agent.native_takeover', resource: String(ctx.json?.agentId), ip: ctx.ip, meta: r });
+      ctx.jsonRes(201, r);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'TAKEOVER_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/agents/takeover/restore-all', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const results: { id: string; ok: boolean; error?: string }[] = [];
+    for (const t of takeover.listNativeTakeovers()) {
+      if (!t.active) continue;
+      try { await takeover.restoreNative(t.id); results.push({ id: t.id, ok: true }); }
+      catch (e) { results.push({ id: t.id, ok: false, error: (e as Error).message }); }
+    }
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'agent.restore_all_takeovers', resource: 'all', ip: ctx.ip });
+    ctx.jsonRes(200, { results });
+  });
+
+  router.add('POST', '/api/agents/takeover/:takeoverId/restore', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const r = await takeover.restoreNative(ctx.params.takeoverId);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'agent.restore_takeover', resource: ctx.params.takeoverId, ip: ctx.ip });
+      ctx.jsonRes(200, r);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'RESTORE_FAILED', (err as Error).message);
+    }
+  });
+
+  // BOT 常驻与多智能体协作
+  router.add('GET', '/api/bots/templates', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: bots.templates() });
+  });
+
+  router.add('GET', '/api/bots/groups', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: bots.listGroups() });
+  });
+
+  router.add('POST', '/api/bots/groups', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, { group: await bots.saveGroup(ctx.json ?? {}) });
+  });
+
+  router.add('PUT', '/api/bots/groups/:groupId', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { group: await bots.saveGroup(ctx.json ?? {}, ctx.params.groupId) });
+  });
+
+  router.add('DELETE', '/api/bots/groups/:groupId', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await bots.removeGroup(ctx.params.groupId);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/bots/groups/:groupId/message', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await bots.sendGroupMessage(ctx.params.groupId, String(ctx.json?.text ?? ctx.json?.prompt ?? ''), { cwd: ctx.json?.cwd ? String(ctx.json.cwd) : undefined }));
+  });
+
+  router.add('GET', '/api/bots/grants', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: bots.listGrants(), delegations: bots.listDelegations(50) });
+  });
+
+  router.add('POST', '/api/bots/grants', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, { grant: await bots.createGrant(ctx.json ?? {}) });
+  });
+
+  router.add('POST', '/api/bots/grants/:grantId/revoke', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await bots.revokeGrant(ctx.params.grantId));
+  });
+
+  router.add('POST', '/api/bots/delegate', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { delegation: await bots.delegate(null, String(ctx.json?.target || ctx.json?.targetBotId || ''), String(ctx.json?.task || ''), String(ctx.json?.scope || 'workspace')) });
+  });
+
+  router.add('GET', '/api/bots/chats/:chatId/messages', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: bots.messages(ctx.params.chatId) });
+  });
+
+  router.add('GET', '/api/bots', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: bots.list(), groups: bots.listGroups(), delegations: bots.listDelegations(30) });
+  });
+
+  router.add('POST', '/api/bots', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const bot = await bots.create(ctx.json ?? {});
+    await audit.log({ requestId: ctx.requestId, actor: String(a.userId), action: 'bot.create', resource: bot.id, ip: ctx.ip, meta: { name: bot.name, agentId: bot.agentId } });
+    ctx.jsonRes(201, { bot });
+  });
+
+  router.add('GET', '/api/bots/:botId', 'api', (ctx) => {
+    requireAuth(ctx);
+    const bot = bots.get(ctx.params.botId);
+    if (!bot) throw new HttpError(404, 'BOT_NOT_FOUND', 'BOT 不存在');
+    ctx.jsonRes(200, { bot, chats: bots.listChats(bot.id) });
+  });
+
+  router.add('PUT', '/api/bots/:botId', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { bot: await bots.update(ctx.params.botId, ctx.json ?? {}) });
+  });
+
+  router.add('DELETE', '/api/bots/:botId', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await bots.remove(ctx.params.botId);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/bots/:botId/chats', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, { chat: bots.createChat(ctx.params.botId, ctx.json?.title ? String(ctx.json.title) : undefined) });
+  });
+
+  router.add('POST', '/api/bots/:botId/messages', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const r = await bots.sendMessage(ctx.params.botId, String(ctx.json?.text ?? ctx.json?.message ?? ''), {
+        chatId: ctx.json?.chatId ? String(ctx.json.chatId) : undefined,
+        cwd: ctx.json?.cwd ? String(ctx.json.cwd) : undefined,
+        scope: ctx.json?.scope ? String(ctx.json.scope) : undefined,
+        force: Boolean(ctx.json?.force),
+      });
+      ctx.jsonRes(200, r);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'BOT_RUN_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/bots/:botId/run-schedule', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await bots.runScheduleNow(ctx.params.botId, String(ctx.json?.scheduleId || '')));
+  });
+
+  router.add('POST', '/api/bots/:botId/rotate-webhook-token', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const cryptoMod = await import('node:crypto');
+    const token = cryptoMod.randomBytes(16).toString('hex');
+    const bot = await bots.update(ctx.params.botId, { channels: { webhook: { enabled: true, token } } });
+    ctx.jsonRes(200, { token, bot });
+  });
+
+  // 外部可调用渠道（自带 Token / HMAC 鉴权，不走会话 Cookie）
+  router.add('POST', '/webhook/bots/:botId', 'webhook', async (ctx) => {
+    const r = await bots.handleWebhook(ctx.params.botId, parseJson<Record<string, any>>(ctx.body.toString('utf8'), {}), ctx.req.headers);
+    ctx.jsonRes(r.status, r.payload);
+  });
+
+  router.add('POST', '/api/bots/delegate/inbound', 'webhook', async (ctx) => {
+    const bearer = String(ctx.req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const r = await bots.handleInboundDelegation(parseJson<Record<string, any>>(ctx.body.toString('utf8'), {}), bearer);
+    ctx.jsonRes(r.status, r.payload);
+  });
+
+  // 工作技能库（对齐 Octopus SKILL.md 规范）
+  router.add('GET', '/api/skill-library', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: skills.list(), targets: SKILL_TARGETS, builtin: skills.builtinCatalog() });
+  });
+
+  router.add('POST', '/api/skill-library/seed', 'api', async (ctx) => {
+    requireAuth(ctx);
+    if (ctx.json?.id) {
+      ctx.jsonRes(201, { entry: await skills.seedBuiltin(String(ctx.json.id)), items: skills.list() });
+    } else {
+      const count = await skills.seedAllBuiltin();
+      ctx.jsonRes(200, { count, items: skills.list() });
+    }
+  });
+
+  router.add('POST', '/api/skill-library/import', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const entry = await skills.importFromUrl(String(ctx.json?.url || ''), {
+        scope: ctx.json?.scope === 'project' ? 'project' : 'user',
+        projectRoot: ctx.json?.projectRoot ? String(ctx.json.projectRoot) : undefined,
+        sha256: ctx.json?.sha256 ? String(ctx.json.sha256) : undefined,
+        githubToken: ctx.json?.useGithubToken ? await github.token() : undefined,
+      });
+      ctx.jsonRes(201, { entry, items: skills.list() });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'SKILL_IMPORT_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/skill-library', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const entry = await skills.save(ctx.json ?? {});
+      ctx.jsonRes(201, { entry, items: skills.list() });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'SKILL_SAVE_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/skill-library/:slug', 'api', (ctx) => {
+    requireAuth(ctx);
+    const scope = ctx.query.get('scope') === 'project' ? 'project' : 'user';
+    const projectRoot = ctx.query.get('projectRoot') || '';
+    const entry = skills.get(ctx.params.slug, scope, projectRoot);
+    if (!entry) throw new HttpError(404, 'SKILL_NOT_FOUND', '技能不存在');
+    ctx.jsonRes(200, { entry: { ...entry, body: skills.readBody(entry) }, targets: skills.inspectTargets(entry.slug, scope, projectRoot) });
+  });
+
+  router.add('POST', '/api/skill-library/:slug/sync', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const r = await skills.sync(ctx.params.slug, ctx.json?.scope === 'project' ? 'project' : 'user', String(ctx.json?.projectRoot || ''), Array.isArray(ctx.json?.targetIds) ? ctx.json.targetIds.map(String) : [], Array.isArray(ctx.json?.customDirs) ? ctx.json.customDirs.map(String) : []);
+      ctx.jsonRes(200, { ...r, items: skills.list() });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'SKILL_SYNC_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/skill-library/:slug', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await skills.remove(ctx.params.slug, ctx.query.get('scope') === 'project' ? 'project' : 'user', ctx.query.get('projectRoot') || '', ctx.query.get('removeFromTargets') === '1');
+    ctx.jsonRes(200, { ok: true, items: skills.list() });
+  });
+
+  // 插件双市场与主题一键应用
+  router.add('GET', '/api/market/plugins', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const octo = await plugins.fetchOctoCatalog({ q: ctx.query.get('q') || '', category: ctx.query.get('category') || '', refresh: ctx.query.get('refresh') === '1' });
+    ctx.jsonRes(200, { native: plugins.builtinMarket(), octopus: octo, installed: plugins.list() });
+  });
+
+  router.add('POST', '/api/market/plugins/:pluginId/install', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const plugin = await plugins.installMarketPlugin(ctx.params.pluginId);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'market.install', resource: plugin!.id, ip: ctx.ip, meta: { source: plugin!.source, version: plugin!.version } });
+      ctx.jsonRes(201, { plugin, items: plugins.list() });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'MARKET_INSTALL_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/plugins/:pluginId/capabilities', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await plugins.octoCapabilities(ctx.params.pluginId));
+  });
+
+  router.add('POST', '/api/plugins/:pluginId/theme', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const r = await plugins.applyThemeFromPlugin(ctx.params.pluginId, String(ctx.json?.themeKey || ctx.json?.key || ''), ctx.json?.apply !== false);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'theme.apply_from_plugin', resource: r.themeId, ip: ctx.ip });
+    ctx.jsonRes(200, { ...r, config: ui.getConfig(), public: ui.publicConfig(), themes: ui.themes() });
+  });
+
+  // GitHub 连接与 Git 工作台
+  router.add('GET', '/api/github/status', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, github.status());
+  });
+
+  router.add('POST', '/api/github/connect/pat', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const r = await github.connectPat({ token: String(ctx.json?.token || ''), apiUrl: ctx.json?.apiUrl }, v.dek, v.keyVersion);
+      await audit.log({ requestId: ctx.requestId, actor: String(a.userId), action: 'github.connect_pat', resource: r.account?.login || '', ip: ctx.ip });
+      ctx.jsonRes(200, r);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'GITHUB_CONNECT_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/github/disconnect', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await github.disconnect(ctx.json?.id ? String(ctx.json.id) : undefined);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/github/device/start', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.startDeviceFlow({ clientId: ctx.json?.clientId, apiUrl: ctx.json?.apiUrl }));
+  });
+
+  router.add('POST', '/api/github/device/poll', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.pollDeviceFlow(String(ctx.json?.deviceCode || '')));
+  });
+
+  router.add('GET', '/api/github/overview', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.overview());
+  });
+
+  router.add('GET', '/api/github/repos', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.repos({ search: ctx.query.get('q') || '', page: Number(ctx.query.get('page')) || 1 }) });
+  });
+
+  router.add('POST', '/api/github/repos', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.createRepo(ctx.json ?? {}));
+  });
+
+  router.add('GET', '/api/github/repos/:owner/:repo/branches', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.branches(ctx.params) });
+  });
+
+  router.add('GET', '/api/github/repos/:owner/:repo/issues', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.issues({ ...ctx.params, state: ctx.query.get('state') || 'open' }) });
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/issues', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.createIssue({ ...ctx.json, ...ctx.params }));
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/issues/:number/comment', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.commentIssue({ ...ctx.params, number: Number(ctx.params.number), body: String(ctx.json?.body || '') }));
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/issues/:number/close', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.closeIssue({ ...ctx.params, number: Number(ctx.params.number) }));
+  });
+
+  router.add('GET', '/api/github/repos/:owner/:repo/pulls', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.pulls({ ...ctx.params, state: ctx.query.get('state') || 'open' }) });
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/pulls', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.createPull({ ...ctx.json, ...ctx.params }));
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/pulls/:number/merge', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.mergePull({ ...ctx.params, number: Number(ctx.params.number), method: String(ctx.json?.method || 'squash') }));
+  });
+
+  router.add('GET', '/api/github/repos/:owner/:repo/actions', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.workflowRuns(ctx.params) });
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/actions/:runId/rerun', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.rerunWorkflow({ ...ctx.params, runId: Number(ctx.params.runId) }));
+  });
+
+  router.add('GET', '/api/github/repos/:owner/:repo/releases', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.releases(ctx.params) });
+  });
+
+  router.add('POST', '/api/github/repos/:owner/:repo/releases', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.createRelease({ ...ctx.json, ...ctx.params }));
+  });
+
+  router.add('GET', '/api/github/git/files', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, github.listFiles({ dir: ctx.query.get('dir') || undefined, sub: ctx.query.get('sub') || '' }));
+  });
+
+  router.add('GET', '/api/github/git/file', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, github.readFile({ dir: ctx.query.get('dir') || undefined, rel: String(ctx.query.get('rel') || '') }));
+  });
+
+  router.add('PUT', '/api/github/git/file', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, github.writeFile({ dir: ctx.json?.dir, rel: String(ctx.json?.rel || ''), content: String(ctx.json?.content ?? '') }));
+  });
+
+  router.add('POST', '/api/github/git/clone', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, await github.clone({ url: String(ctx.json?.url || ''), targetDir: ctx.json?.targetDir, branch: ctx.json?.branch }));
+  });
+
+  router.add('POST', '/api/github/git/status', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.gitStatus({ dir: String(ctx.json?.dir || '') }));
+  });
+
+  router.add('POST', '/api/github/git/branches', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.gitBranchesAction({ dir: String(ctx.json?.dir || ''), action: String(ctx.json?.action || 'checkout'), name: String(ctx.json?.name || '') }));
+  });
+
+  router.add('POST', '/api/github/git/commit', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.gitCommit({ dir: String(ctx.json?.dir || ''), message: String(ctx.json?.message || ''), authorName: ctx.json?.authorName, authorEmail: ctx.json?.authorEmail }));
+  });
+
+  router.add('POST', '/api/github/git/worktrees', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await github.worktrees({ dir: String(ctx.json?.dir || ''), action: ctx.json?.action, targetDir: ctx.json?.targetDir, branch: ctx.json?.branch }) });
+  });
+
+  router.add('GET', '/api/github/webhook', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await github.webhookInfo());
+  });
+
+  router.add('PUT', '/api/github/webhook', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await github.setWebhookConfig(String(ctx.json?.botId || ''));
+    ctx.jsonRes(200, await github.webhookInfo());
+  });
+
+  router.add('POST', '/webhook/github', 'webhook', async (ctx) => {
+    const r = await github.handleWebhook(ctx.body, String(ctx.req.headers['x-hub-signature-256'] || ''), String(ctx.req.headers['x-github-event'] || ''), String(ctx.req.headers['x-github-delivery'] || ''));
+    ctx.jsonRes(r.status, r.body);
+  }, { rawBody: true });
+
   // ---------------- SSE 事件流 ----------------
   router.add('GET', '/api/events', 'api', (ctx) => {
     requireAuth(ctx);
@@ -1081,6 +1634,10 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   });
 
   router.add('GET', '/api/skills', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: plugins.skills() });
+  });
+  router.add('GET', '/api/plugins-skills', 'api', (ctx) => {
     requireAuth(ctx);
     ctx.jsonRes(200, { items: plugins.skills() });
   });
@@ -1726,6 +2283,8 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     }
   };
 
+  bots.start();
+
   app.start = () =>
     new Promise((resolve, reject) => {
       server.once('error', (err: NodeJS.ErrnoException) => {
@@ -1756,6 +2315,8 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
 
   app.close = async () => {
     if (housekeeping) clearInterval(housekeeping);
+    bots.stop();
+    plugins.close();
     notifier.stop();
     scheduler.stop();
     tunnel.stop();

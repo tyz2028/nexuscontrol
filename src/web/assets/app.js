@@ -32,7 +32,8 @@ const I18N = {
   zh: {
     'nav.overview': '总览', 'nav.tasks': '任务与 Agent', 'nav.models': '模型与协议', 'nav.checkins': '福利聚合',
     'nav.monitor': '监控与定时', 'nav.appearance': '外观中心', 'nav.settings': '设置与安全',
-    'nav.plugins': '插件与技能', 'nav.infra': '基础设施', 'nav.ops': '运维与诊断', 'nav.cloud': '云主机', 'nav.pool': '额度池',
+    'nav.plugins': '插件运行时', 'nav.infra': '基础设施', 'nav.ops': '运维与诊断', 'nav.cloud': '云主机', 'nav.pool': '额度池',
+    'nav.agents': '智能体接管', 'nav.bots': 'BOT 协作', 'nav.skills': '工作技能', 'nav.market': '插件市场', 'nav.github': 'GitHub',
     'login.title': '登录', 'login.password': '主密码', 'login.button': '解锁控制台', 'login.recover': '忘记主密码？使用恢复密钥',
     'common.logout': '退出', 'common.save': '保存', 'common.cancel': '取消', 'common.refresh': '刷新',
     'mood.idle': '空闲', 'mood.working': '执行中', 'mood.thinking': '等待审批', 'mood.error': '异常', 'mood.success': '任务完成',
@@ -40,7 +41,8 @@ const I18N = {
   en: {
     'nav.overview': 'Overview', 'nav.tasks': 'Tasks & Agents', 'nav.models': 'Models & Protocols', 'nav.checkins': 'Check-ins',
     'nav.monitor': 'Monitor & Jobs', 'nav.appearance': 'Appearance', 'nav.settings': 'Settings & Security',
-    'nav.plugins': 'Plugins & Skills', 'nav.infra': 'Infrastructure', 'nav.ops': 'Ops & Diagnostics', 'nav.cloud': 'Cloud Hosts', 'nav.pool': 'Quota Pool',
+    'nav.plugins': 'Plugin Runtime', 'nav.infra': 'Infrastructure', 'nav.ops': 'Ops & Diagnostics', 'nav.cloud': 'Cloud Hosts', 'nav.pool': 'Quota Pool',
+    'nav.agents': 'Agent Takeover', 'nav.bots': 'Bot Team', 'nav.skills': 'Skills', 'nav.market': 'Marketplace', 'nav.github': 'GitHub',
     'login.title': 'Sign in', 'login.password': 'Master password', 'login.button': 'Unlock console', 'login.recover': 'Forgot password? Use recovery key',
     'common.logout': 'Log out', 'common.save': 'Save', 'common.cancel': 'Cancel', 'common.refresh': 'Refresh',
     'mood.idle': 'Idle', 'mood.working': 'Working', 'mood.thinking': 'Awaiting approval', 'mood.error': 'Error', 'mood.success': 'Done',
@@ -61,8 +63,13 @@ const ICONS = {
   ops: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9L12 3z"/><path d="M12 8v5"/><circle cx="12" cy="16" r=".8" fill="currentColor"/></svg>',
   cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7.8 8.5 4.8 4.8 0 0 0 7 18z"/><path d="M9 15l-2 2 2 2M15 15l2 2-2 2" stroke-linecap="round"/></svg>',
   pool: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>',
+  agents: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="7" width="14" height="12" rx="2"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/><path d="M3 11v4M21 11v4"/></svg>',
+  bots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="9" r="4"/><circle cx="17" cy="10" r="3"/><path d="M2 20c0-3 3-5 6-5s6 2 6 5M14 19c1-2 5-2 8 1"/></svg>',
+  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.2 6.8 19l1-5.8L3.5 9.2l5.9-.8L12 3z"/></svg>',
+  market: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16l-1.5 13h-13L4 7z"/><path d="M8 7V5a4 4 0 018 0v2M4 7l2-3h12l2 3"/></svg>',
+  github: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9 18v-3c-2 .4-3-1-3-3 0-1 .5-2 1.2-2.5C7 8 7.5 7 8 6.5c1.5-.3 2.5.5 4 .5s2.5-.8 4-.5c.5.5 1 1.5.8 3 .7.5 1.2 1.5 1.2 2.5 0 2-1 3.4-3 3v3"/></svg>',
 };
-const NAV = ['overview', 'tasks', 'models', 'cloud', 'pool', 'checkins', 'plugins', 'infra', 'ops', 'monitor', 'appearance', 'settings'];
+const NAV = ['overview', 'tasks', 'agents', 'bots', 'skills', 'market', 'github', 'models', 'cloud', 'pool', 'checkins', 'plugins', 'infra', 'ops', 'monitor', 'appearance', 'settings'];
 
 /* ---------------- 基础工具 ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -369,6 +376,11 @@ function viewHTML() {
   switch (S.view) {
     case 'overview': return viewOverview();
     case 'tasks': return viewTasks();
+    case 'agents': return viewAgents();
+    case 'bots': return viewBots();
+    case 'skills': return viewSkills();
+    case 'market': return viewMarket();
+    case 'github': return viewGitHub();
     case 'models': return viewModels();
     case 'cloud': return viewCloud();
     case 'pool': return viewPool();
@@ -789,6 +801,9 @@ function viewPlugins() {
   const skills = S.data.skills?.items || [];
   const mode = p.mode;
   return `
+  <div class="card" style="margin-bottom:14px;border-color:var(--accent)">
+    <div class="row between" style="flex-wrap:wrap"><div><b>想找一键安装的插件与工作技能？</b><div class="small muted">新版插件市场提供 12 款零权限原生工具与 Octopus 官方在线 36+ 插件/主题一键安装；SKILL.md 技能库支持同步到 8 种客户端。</div></div><div class="row"><button class="small" data-action="nav" data-view="market">打开插件市场</button><button class="small ghost" data-action="nav" data-view="skills">打开工作技能库</button></div></div>
+  </div>
   <div class="grid two">
     <div class="card">
       <h2>插件运行时</h2>
@@ -1126,6 +1141,8 @@ async function refreshCurrent(silent = false) {
       S.data.providers = providers; S.data.prompts = prompts; S.data.permissions = permissions;
       const [presets, gatewayKeys] = await Promise.all([api('/api/providers/presets').catch(() => ({ presets: [] })), api('/api/gateway-keys').catch(() => ({ keys: [] }))]);
       S.data.presets = presets.presets; S.data.gatewayKeys = gatewayKeys;
+    } else if (v === 'agents' || v === 'bots' || v === 'skills' || v === 'market' || v === 'github') {
+      await refreshV040(v);
     } else if (v === 'checkins') {
       S.data.checkins = await api('/api/checkins');
     } else if (v === 'plugins') {

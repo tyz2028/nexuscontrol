@@ -160,6 +160,7 @@ public class LocalRuntimeService extends Service {
                 cmd.add(nodeBin.getAbsolutePath());
                 cmd.add(new File(serverDir, "dist/server/main.js").getAbsolutePath());
                 cmd.add("server");
+                cmd.add("--foreground");
                 cmd.add("--bind");
                 cmd.add(bind);
                 cmd.add("--port");

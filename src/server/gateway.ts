@@ -275,6 +275,17 @@ export class ModelGateway {
     return d ? { providerId: d.provider_id, model: d.model, matchedBy: 'default' } : undefined;
   }
 
+  /** 供外部网关/原生协议代理获取供应商真实密钥（含动态 Token 刷新器），不向前端泄露 */
+  async resolveApiKey(provider: ProviderRow, dek: Buffer): Promise<string | undefined> {
+    let apiKey: string | undefined;
+    if (provider.api_key_credential_id) apiKey = await this.keys.readCredential(dek, provider.api_key_credential_id);
+    if (this.tokenResolver) {
+      const dynamicKey = await this.tokenResolver(provider).catch(() => undefined);
+      if (dynamicKey) apiKey = dynamicKey;
+    }
+    return apiKey;
+  }
+
   async chat(
     req: {
       providerId?: string;

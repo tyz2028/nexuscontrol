@@ -5,7 +5,7 @@
 //  2. 将 versioned soname（如 libcrypto.so.4、libicuuc.so.79）统一规范为 lib*.so 短名，并在 .dynstr 内原地修补 DT_NEEDED / DT_SONAME。
 //  3. 输出到 app/src/main/jniLibs/<abi>/lib*.so 并开启 extractNativeLibs，安装时由 PackageManager 解压到 nativeLibraryDir。
 //     Android 10+ 允许直接 execve 应用 nativeLibraryDir 下的文件（而 data 目录禁止 exec）。
-//  4. 服务端 dist + 6 个纯 JS 依赖（ws/ssh2/asn1/bcrypt-pbkdf/safer-buffer/tweetnacl）打进 assets/server，
+//  4. 服务端 dist + 8 个纯 JS 依赖（ws/ssh2/asn1/bcrypt-pbkdf/safer-buffer/tweetnacl/yaml/fflate）打进 assets/server，
 //     在手机上以 Node 内置 node:sqlite + scrypt 回退运行，无需任何 .node 原生扩展。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +28,7 @@ const ABIS = [
 ];
 const NODE_PKGS = ['nodejs', 'libc++', 'openssl', 'openssl3', 'c-ares', 'libicu', 'libsqlite', 'zlib', 'libffi', 'libandroid-support', 'ca-certificates'];
 const SYSTEM_LIBS = new Set(['libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so', 'libstdc++.so']);
-const PURE_JS_MODULES = ['ws', 'ssh2', 'asn1', 'bcrypt-pbkdf', 'safer-buffer', 'tweetnacl'];
+const PURE_JS_MODULES = ['ws', 'ssh2', 'asn1', 'bcrypt-pbkdf', 'safer-buffer', 'tweetnacl', 'yaml', 'fflate'];
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 

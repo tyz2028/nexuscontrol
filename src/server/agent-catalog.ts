@@ -1,0 +1,348 @@
+/**
+ * 编码智能体目录与接管策略 —— 参照 AIDotNet/Octopus（MIT）src/Octopus.Agents/Catalog 与
+ * Providers/Takeover/NativeClientAdapters.cs 的实现口径整理，另补充 Z.ai ZCode 官方 provider_config.json 格式。
+ */
+
+export type SessionStrategy = 'claude' | 'codex' | 'zcode' | 'codebuddy' | 'deepseek-harness' | 'opencode' | 'env';
+
+export interface AgentSpec {
+  id: string;
+  name: string;
+  executables: string[];
+  homepage?: string;
+  configDirHint?: string;
+  installPackage?: string;
+  installCommand: string;
+  protocols: ('openaiChat' | 'openaiResponses' | 'anthropic')[];
+  defaultProtocol: 'openai' | 'anthropic';
+  sessionStrategy: SessionStrategy;
+  baseUrlEnv?: string;
+  apiKeyEnv?: string;
+  modelEnv?: string;
+  extraEnv?: Record<string, string>;
+  unsetEnv?: string[];
+  /** 无头/非交互执行参数模板，{prompt} 与 {model} 会被替换 */
+  headlessArgs: string[];
+  modelArgs?: string[];
+  promptSeparator?: boolean;
+  acp?: { mode: 'native' | 'adapter'; args?: string[]; executable?: string; npxPackage?: string };
+  nativeSupported: boolean;
+  note?: string;
+}
+
+export const AGENT_CATALOG: AgentSpec[] = [
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    executables: ['claude'],
+    homepage: 'https://claude.com/claude-code',
+    configDirHint: '~/.claude/settings.json',
+    installPackage: '@anthropic-ai/claude-code',
+    installCommand: 'npm i -g @anthropic-ai/claude-code',
+    protocols: ['anthropic'],
+    defaultProtocol: 'anthropic',
+    sessionStrategy: 'claude',
+    baseUrlEnv: 'ANTHROPIC_BASE_URL',
+    apiKeyEnv: 'ANTHROPIC_AUTH_TOKEN',
+    modelEnv: 'ANTHROPIC_MODEL',
+    unsetEnv: ['ANTHROPIC_API_KEY'],
+    headlessArgs: ['-p', '{prompt}'],
+    modelArgs: ['--model', '{model}'],
+    acp: { mode: 'adapter', executable: 'claude-agent-acp', npxPackage: '@agentclientprotocol/claude-agent-acp' },
+    nativeSupported: true,
+    note: '接管使用 ANTHROPIC_BASE_URL（指向网关根地址，客户端自动请求 /v1/messages）与 ANTHROPIC_AUTH_TOKEN，支持工具调用透传。',
+  },
+  {
+    id: 'codex',
+    name: 'Codex CLI',
+    executables: ['codex'],
+    homepage: 'https://github.com/openai/codex',
+    configDirHint: '~/.codex/config.toml',
+    installPackage: '@openai/codex',
+    installCommand: 'npm i -g @openai/codex',
+    protocols: ['openaiResponses'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'codex',
+    unsetEnv: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+    headlessArgs: ['exec', '{prompt}', '--skip-git-repo-check'],
+    modelArgs: ['-m', '{model}'],
+    acp: { mode: 'adapter', executable: 'codex-acp', npxPackage: '@agentclientprotocol/codex-acp' },
+    nativeSupported: true,
+    note: '新版 Codex 仅接受 wire_api = "responses"。若上游不支持 Responses，Nexus 网关会自动桥接到 /chat/completions 并保留工具调用。',
+  },
+  {
+    id: 'zcode',
+    name: 'ZCode',
+    executables: ['zcode'],
+    homepage: 'https://zcode.z.ai/',
+    configDirHint: '~/.zcode/v2/provider_config.json',
+    installCommand: '按 Z.ai 官方文档安装 ZCode（也可在项目设置中配置本地 zcode 路径）',
+    protocols: ['openaiChat', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'zcode',
+    headlessArgs: ['-p', '{prompt}'],
+    nativeSupported: true,
+    note: '采用官方 schemaVersion: 1 的 provider_config.json，支持 ZCODE_PERSONAL_PROVIDER_CONFIG_FILE 隔离指定，不修改旧版 ZCODE_BASE_URL。',
+  },
+  {
+    id: 'codebuddy',
+    name: 'CodeBuddy Code',
+    executables: ['codebuddy', 'cbc'],
+    homepage: 'https://cnb.cool/codebuddy/codebuddy-code',
+    configDirHint: '~/.codebuddy/models.json + settings.json',
+    installPackage: '@tencent-ai/codebuddy-code',
+    installCommand: 'npm i -g @tencent-ai/codebuddy-code',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'codebuddy',
+    headlessArgs: ['-p', '{prompt}', '--'],
+    modelArgs: ['--model', '{model}'],
+    acp: { mode: 'native', args: ['--acp'] },
+    nativeSupported: true,
+    note: 'CodeBuddy 按模型 id 匹配 models.json，接管时以模型 id 替换/写入条目，解除时按原文件备份恢复。',
+  },
+  {
+    id: 'deepseek-harness',
+    name: 'DeepSeek Harness',
+    executables: ['dsh'],
+    homepage: 'https://github.com/deepseek-ai/deepseek-harness',
+    configDirHint: '~/.dsh/cordis.patch.yml',
+    installPackage: '@deepseek-ai/dsh',
+    installCommand: 'npm install -g @deepseek-ai/dsh@latest',
+    protocols: ['openaiChat', 'openaiResponses', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'deepseek-harness',
+    unsetEnv: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'DEEPSEEK_BASE_URL'],
+    headlessArgs: ['--profile', 'headless'],
+    acp: { mode: 'native', args: ['--profile', 'acp'] },
+    nativeSupported: true,
+    note: '通过隔离 DSH_HOME 的 cordis.patch.yml 配置默认路由；ACP 会话走 dsh --profile acp（独立 ACP patch）。',
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    executables: ['opencode'],
+    homepage: 'https://opencode.ai/',
+    configDirHint: '~/.config/opencode/opencode.json',
+    installCommand: 'npm i -g opencode-ai',
+    protocols: ['openaiChat', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'opencode',
+    headlessArgs: ['run', '{prompt}'],
+    modelArgs: ['--model', 'nexus/{model}'],
+    nativeSupported: true,
+  },
+  {
+    id: 'qwen',
+    name: 'Qwen Code',
+    executables: ['qwen'],
+    homepage: 'https://github.com/QwenLM/qwen-code',
+    installCommand: 'npm i -g @qwen-code/qwen-code',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    modelEnv: 'OPENAI_MODEL',
+    headlessArgs: ['-p', '{prompt}'],
+    modelArgs: ['-m', '{model}'],
+    acp: { mode: 'native', args: ['--acp'] },
+    nativeSupported: false,
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi Code',
+    executables: ['kimi'],
+    homepage: 'https://github.com/MoonshotAI/kimi-cli',
+    configDirHint: '~/.kimi-code/config.toml',
+    installCommand: 'pip install kimi-cli 或 npm i -g @moonshot-ai/kimi-cli（以官方为准）',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    modelEnv: 'KIMI_MODEL',
+    headlessArgs: ['-p', '{prompt}'],
+    acp: { mode: 'native', args: ['--acp'] },
+    nativeSupported: false,
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    executables: ['gemini'],
+    homepage: 'https://github.com/google-gemini/gemini-cli',
+    configDirHint: '~/.gemini/.env + settings.json',
+    installCommand: 'npm i -g @google/gemini-cli',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'GOOGLE_GEMINI_BASE_URL',
+    apiKeyEnv: 'GEMINI_API_KEY',
+    modelEnv: 'GEMINI_MODEL',
+    headlessArgs: ['-p', '{prompt}'],
+    modelArgs: ['-m', '{model}'],
+    nativeSupported: false,
+    note: 'Gemini 原生需要 Gemini 兼容端点；可配合支持 Gemini 协议的上游网关使用。',
+  },
+  {
+    id: 'aider',
+    name: 'Aider',
+    executables: ['aider'],
+    homepage: 'https://aider.chat/',
+    installCommand: 'pip install aider-chat',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_API_BASE',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    headlessArgs: ['--message', '{prompt}', '--yes-always', '--no-auto-commits'],
+    modelArgs: ['--model', '{model}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'goose',
+    name: 'Goose',
+    executables: ['goose'],
+    homepage: 'https://github.com/block/goose',
+    installCommand: '按 block/goose 官方安装脚本安装',
+    protocols: ['openaiChat', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    headlessArgs: ['run', '--text', '{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'openhands',
+    name: 'OpenHands CLI',
+    executables: ['openhands'],
+    homepage: 'https://github.com/All-Hands-AI/OpenHands',
+    installCommand: 'pip install openhands-ai',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'LLM_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY',
+    modelEnv: 'LLM_MODEL',
+    headlessArgs: ['--task', '{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'crush',
+    name: 'Crush',
+    executables: ['crush'],
+    homepage: 'https://github.com/charmbracelet/crush',
+    installCommand: 'npm i -g @charmland/crush',
+    protocols: ['openaiChat', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    headlessArgs: ['run', '{prompt}'],
+    modelArgs: ['-m', '{model}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'pi',
+    name: 'Pi Coding Agent',
+    executables: ['pi'],
+    homepage: 'https://github.com/badlogic/pi-mono',
+    installCommand: 'npm i -g @mariozechner/pi-coding-agent',
+    protocols: ['openaiChat', 'anthropic'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    headlessArgs: ['-p', '{prompt}'],
+    modelArgs: ['--model', '{model}'],
+    acp: { mode: 'native', args: ['--mode', 'rpc'] },
+    nativeSupported: false,
+  },
+  {
+    id: 'autohand',
+    name: 'AutoHand Code',
+    executables: ['autohand'],
+    homepage: 'https://autohand.ai/',
+    installCommand: 'npm i -g autohand-cli',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'AUTOHAND_API_URL',
+    apiKeyEnv: 'AUTOHAND_API_KEY',
+    headlessArgs: ['-p', '{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'dirac',
+    name: 'Dirac',
+    executables: ['dirac'],
+    homepage: 'https://github.com/',
+    installCommand: '按 Dirac 官方文档安装',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'DIRAC_BASE_URL',
+    apiKeyEnv: 'DIRAC_API_KEY',
+    headlessArgs: ['{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'hermes',
+    name: 'Hermes Agent',
+    executables: ['hermes'],
+    homepage: 'https://github.com/NousResearch/hermes-agent',
+    installCommand: '按 Hermes Agent 官方文档安装',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    headlessArgs: ['-z', '{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'sigit',
+    name: 'siGit Code',
+    executables: ['sigit'],
+    homepage: 'https://github.com/getsigit/sigit',
+    installCommand: '按 getsigit/sigit Releases 安装',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    modelEnv: 'SIGIT_MODEL',
+    headlessArgs: ['{prompt}'],
+    nativeSupported: false,
+  },
+  {
+    id: 'letta',
+    name: 'Letta Code',
+    executables: ['letta'],
+    homepage: 'https://www.letta.com/',
+    installCommand: 'npm i -g @letta-ai/letta-code',
+    protocols: ['openaiChat'],
+    defaultProtocol: 'openai',
+    sessionStrategy: 'env',
+    baseUrlEnv: 'OPENAI_COMPATIBLE_BASE_URL',
+    apiKeyEnv: 'OPENAI_COMPATIBLE_API_KEY',
+    headlessArgs: ['-p', '{prompt}'],
+    nativeSupported: false,
+  },
+];
+
+export function getAgentSpec(id: string): AgentSpec | undefined {
+  return AGENT_CATALOG.find((a) => a.id === id);
+}
+
+/** ACP 启动参数解析（native 直接加参数；adapter 优先本地适配器，否则 npx -y 包） */
+export function resolveAcpCommand(spec: AgentSpec, resolvedExecutable?: string): { command: string; args: string[] } | undefined {
+  if (!spec.acp) return undefined;
+  if (spec.acp.mode === 'native') {
+    return { command: resolvedExecutable || spec.executables[0], args: [...(spec.acp.args ?? [])] };
+  }
+  const exe = spec.acp.executable!;
+  if (resolvedExecutable) return { command: resolvedExecutable, args: [] };
+  return { command: 'npx', args: ['-y', spec.acp.npxPackage!, ...((spec.acp.args ?? []))], ...(exe ? {} : {}) };
+}

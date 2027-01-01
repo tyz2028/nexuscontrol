@@ -1,0 +1,11 @@
+name = "nexuscontrol-edge"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# 首次部署时 deploy.sh 会通过 wrangler d1 create 自动创建并回填真实 database_id
+[[d1_databases]]
+binding = "DB"
+database_name = "nexuscontrol-edge-db"
+database_id = "00000000-0000-0000-0000-000000000000"

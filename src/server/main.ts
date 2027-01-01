@@ -5,11 +5,21 @@ import { createApp } from './app.js';
 import { createClientProxy } from './client.js';
 import { loadConfig } from './config.js';
 import { Db } from './db.js';
+import { startDaemon, stopDaemon, daemonStatus, tailLines } from './daemon.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('-')));
-const command = args.find((a) => !a.startsWith('-'));
+const VALUE_FLAGS = new Set(['--port', '--bind', '--server', '--lines', '-n']);
+const positionals: string[] = [];
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a.startsWith('--') && a.includes('=')) continue;
+  if (VALUE_FLAGS.has(a)) { i++; continue; }
+  if (a.startsWith('-')) continue;
+  positionals.push(a);
+}
+const command = positionals[0];
 function flagValue(name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : undefined;
@@ -106,8 +116,12 @@ async function main(): Promise<void> {
       `NexusControl v${version()}\n\n` +
         `用法:\n` +
         `  nexuscontrol                 启动一体化服务端（默认 0.0.0.0:8080，默认账号 root / 密码 123456）\n` +
-        `  nexuscontrol server          同上一体化服务端（--port、--bind 可配）\n` +
-        `  nexuscontrol client          启动轻客户端（默认 127.0.0.1:8081，填服务器地址 + 用户名 + 密码登录）\n` +
+        `  nexuscontrol server          一体化服务端（默认后台守护运行，日志写入数据目录，不刷屏）\n` +
+        `  nexuscontrol server --foreground  前台运行（Docker / systemd / 调试使用）\n` +
+        `  nexuscontrol start           启动并确保后台守护运行\n` +
+        `  nexuscontrol stop / status   停止 / 查看后台服务状态\n` +
+        `  nexuscontrol logs [--lines 100] [--follow]  查看后台日志文件（不丢日志、随时回看）\n` +
+        `  nexuscontrol client          启动轻客户端（加 --daemon 可后台运行；--server 指定远端）\n` +
         `  nexuscontrol client --server http://192.168.1.10:8080  指定默认服务端地址\n` +
         `  nexuscontrol --tunnel        绑定 0.0.0.0 并开启 cloudflared 免登录隧道\n` +
         `  nexuscontrol doctor          环境体检（Node、数据目录、SQLite、cloudflared、端口）\n` +
@@ -121,9 +135,89 @@ async function main(): Promise<void> {
     process.exitCode = await runDoctor();
     return;
   }
+  if (command === 'restore-providers' || flags.has('--restore-providers')) {
+    const cfg = loadConfig(process.env);
+    const mod = await import('./agent-takeover.js');
+    const res = await mod.restoreAllNativeFiles(cfg.dataDir);
+    process.stdout.write(`[NexusControl] 原生配置恢复完成：检查 ${res.checked} 个接管记录，恢复 ${res.restored} 个（详情已写入数据库）。\n`);
+    return;
+  }
+
+  const earlyCfg = loadConfig(process.env);
+  if (command === 'stop') {
+    const r = await stopDaemon(earlyCfg.dataDir, flags.has('--client') ? 'client' : 'server');
+    process.stdout.write(`[NexusControl] ${r.message}\n`);
+    return;
+  }
+  if (command === 'status' && !flags.has('--status-foreground')) {
+    const st = daemonStatus(earlyCfg.dataDir, flags.has('--client') ? 'client' : 'server');
+    process.stdout.write(
+      `[NexusControl] 后台服务：${st.running ? `运行中 (PID ${st.pid})` : '未运行'}\n  PID 文件: ${st.pidFile}\n  日志文件: ${st.logFile} (${st.logBytes} bytes)\n`,
+    );
+    if (st.running) process.stdout.write('\n最近日志：\n' + tailLines(st.logFile, 8) + '\n');
+    if (!st.running) process.exitCode = 3;
+    return;
+  }
+  if (command === 'logs') {
+    const lines = Number(flagValue('--lines') ?? flagValue('-n') ?? 80);
+    const file = daemonPathsForCli(earlyCfg.dataDir, flags.has('--client')).logFile;
+    process.stdout.write(tailLines(file, Math.min(Math.max(lines, 1), 5000)) + '\n');
+    if (flags.has('--follow') || flags.has('-f')) {
+      let offset = fs.existsSync(file) ? fs.statSync(file).size : 0;
+      const timer = setInterval(() => {
+        try {
+          const size = fs.statSync(file).size;
+          if (size < offset) offset = 0;
+          if (size > offset) {
+            const fd = fs.openSync(file, 'r');
+            const buf = Buffer.alloc(size - offset);
+            fs.readSync(fd, buf, 0, buf.length, offset);
+            fs.closeSync(fd);
+            offset = size;
+            process.stdout.write(buf.toString('utf8'));
+          }
+        } catch { /* ignore */ }
+      }, 500);
+      process.on('SIGINT', () => { clearInterval(timer); process.exit(0); });
+      return;
+    }
+    return;
+  }
+
+  // 后台守护模式：server / start 默认后台运行，除非显式 --foreground、NEXUS_FOREGROUND=1 或容器环境
+  const wantForeground =
+    flags.has('--foreground') ||
+    process.env.NEXUS_FOREGROUND === '1' ||
+    process.env.NEXUS_DAEMON_CHILD === '1' ||
+    earlyCfg.container ||
+    Number(flagValue('--port') ?? earlyCfg.port) === 0;
+
+  if ((command === 'start' || !command || command === 'server') && !wantForeground) {
+    const bind = flagValue('--bind') ?? earlyCfg.bind;
+    const port = Number(flagValue('--port') ?? earlyCfg.port);
+    try {
+      const r = await startDaemon({ dataDir: earlyCfg.dataDir, bind, port, extraArgs: args });
+      process.stdout.write(
+        `[NexusControl] 服务端已在后台运行${r.alreadyRunning ? '（复用已有进程）' : ''}\n` +
+          `  PID: ${r.pid}\n  地址: ${r.url}\n  默认账号: root / 密码: 123456（首次启动默认，登录后可改）\n` +
+          `  日志文件: ${r.logFile}\n  查看日志: nexuscontrol logs -n 100\n  停止服务: nexuscontrol stop\n`,
+      );
+      return;
+    } catch (err) {
+      process.stderr.write(`[NexusControl] 后台启动失败：${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  }
 
   // 轻客户端模式：本地只提供静态壳与反向代理，可连接远端服务端或本机内置运行时
   if (command === 'client' || flags.has('--client')) {
+    if (flags.has('--daemon') && !wantForeground) {
+      const bind = flagValue('--bind') ?? process.env.NEXUS_CLIENT_BIND ?? '127.0.0.1';
+      const port = Number(flagValue('--port') ?? process.env.NEXUS_CLIENT_PORT ?? 8081);
+      const r = await startDaemon({ dataDir: earlyCfg.dataDir, kind: 'client', bind, port, extraArgs: args });
+      process.stdout.write(`[NexusControl] 轻客户端已在后台运行 (PID ${r.pid})\n  打开: ${r.url}\n  日志: ${r.logFile}\n`);
+      return;
+    }
     const cliServer = flagValue('--server');
     const webDir = new URL('../web', import.meta.url).pathname;
     const cp = createClientProxy({
@@ -198,3 +292,5 @@ main().catch((err) => {
   process.stderr.write(`[NexusControl] 致命错误: ${(err as Error).stack ?? String(err)}\n`);
   process.exit(1);
 });
+
+function daemonPathsForCli(dataDir: string, client: boolean) { return { logFile: path.join(dataDir, client ? 'nexus-client.log' : 'nexus-server.log') }; }

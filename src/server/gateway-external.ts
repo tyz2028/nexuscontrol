@@ -5,6 +5,7 @@ import { ModelGateway, GatewayError, ProviderRow, ThinkingDepth } from './gatewa
 import { AuthService } from './auth.js';
 import { HttpError, Ctx } from './http.js';
 import { nowIso, uuid } from './util.js';
+import { ToolAwareBridge } from './agent-gateway.js';
 
 interface StoredKey {
   id: string;
@@ -18,13 +19,17 @@ interface StoredKey {
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 export class ExternalGateway {
+  private readonly bridge: ToolAwareBridge;
+
   constructor(
     private readonly db: Db,
     private readonly cfg: AppConfig,
     private readonly gateway: ModelGateway,
     private readonly auth: AuthService,
     private readonly getAdminVault: () => { userId: number; dek: Buffer } | undefined,
-  ) {}
+  ) {
+    this.bridge = new ToolAwareBridge(gateway, () => this.adminDek(), (m) => this.resolveTarget(m));
+  }
 
   private listStored(): StoredKey[] {
     try {
@@ -166,110 +171,19 @@ export class ExternalGateway {
 
   async chatCompletions(ctx: Ctx): Promise<void> {
     this.ensureAuth(ctx);
-    const body = ctx.json ?? {};
-    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
-    for (const m of Array.isArray(body.messages) ? body.messages : []) {
-      const role = m.role === 'system' || m.role === 'developer' ? 'system' : m.role === 'assistant' ? 'assistant' : 'user';
-      messages.push({ role, content: flattenContent(m.content) });
-    }
-    if (!messages.length) throw new HttpError(400, 'BAD_REQUEST', 'messages 不能为空');
-    const target = this.resolveTarget(String(body.model ?? ''));
-    const depth: ThinkingDepth = body.reasoning_effort === 'low' ? 'low' : body.reasoning_effort === 'high' ? 'high' : 'medium';
-    const result = await this.callUpstream(messages, target.provider.id, target.model, Number(body.max_tokens ?? body.max_completion_tokens ?? 0) || undefined, depth);
-    const created = Math.floor(Date.now() / 1000);
-    const id = `chatcmpl-${crypto.randomBytes(10).toString('hex')}`;
-    if (body.stream === true) {
-      writeSseHeaders(ctx.res);
-      ctx.state.hijacked = true;
-      ctx.res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: target.model, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
-      ctx.res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: target.model, choices: [{ index: 0, delta: { content: result.content }, finish_reason: null }] })}\n\n`);
-      ctx.res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: target.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
-      ctx.res.write('data: [DONE]\n\n');
-      ctx.res.end();
-      return;
-    }
-    ctx.jsonRes(
-      200,
-      {
-        id,
-        object: 'chat.completion',
-        created,
-        model: body.model || target.model,
-        choices: [{ index: 0, message: { role: 'assistant', content: result.content }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens, total_tokens: result.usage.promptTokens + result.usage.completionTokens },
-      },
-      { 'access-control-allow-origin': '*' },
-    );
+    return this.bridge.chatCompletions(ctx);
   }
 
   /** Anthropic Messages API 兼容（Claude Code 直接可用：ANTHROPIC_BASE_URL 指向 http://<host>:8080） */
   async anthropicMessages(ctx: Ctx): Promise<void> {
     this.ensureAuth(ctx);
-    const body = ctx.json ?? {};
-    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
-    if (body.system) messages.push({ role: 'system', content: flattenContent(body.system) });
-    for (const m of Array.isArray(body.messages) ? body.messages : []) {
-      const role = m.role === 'assistant' ? 'assistant' : 'user';
-      messages.push({ role, content: flattenContent(m.content) });
-    }
-    if (!messages.length) throw new HttpError(400, 'BAD_REQUEST', 'messages 不能为空');
-    const target = this.resolveTarget(String(body.model ?? ''));
-    const result = await this.callUpstream(messages, target.provider.id, target.model, Number(body.max_tokens ?? 0) || undefined, 'medium');
-    const id = `msg_${crypto.randomBytes(12).toString('hex')}`;
-    if (body.stream === true) {
-      writeSseHeaders(ctx.res);
-      ctx.state.hijacked = true;
-      ctx.res.write(`event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id, type: 'message', role: 'assistant', content: [], model: body.model || target.model, stop_reason: null, stop_sequence: null, usage: { input_tokens: result.usage.promptTokens, output_tokens: 0 } } })}\n\n`);
-      ctx.res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`);
-      ctx.res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: result.content } })}\n\n`);
-      ctx.res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
-      ctx.res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: result.usage.completionTokens } })}\n\n`);
-      ctx.res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
-      ctx.res.end();
-      return;
-    }
-    ctx.jsonRes(
-      200,
-      {
-        id,
-        type: 'message',
-        role: 'assistant',
-        content: [{ type: 'text', text: result.content }],
-        model: body.model || target.model,
-        stop_reason: 'end_turn',
-        stop_sequence: null,
-        usage: { input_tokens: result.usage.promptTokens, output_tokens: result.usage.completionTokens },
-      },
-      { 'access-control-allow-origin': '*' },
-    );
+    return this.bridge.anthropicMessages(ctx);
   }
 
-  /** OpenAI Responses API 简易兼容 */
+  /** OpenAI Responses API（原生透传或 Chat 桥接，支持 tools 与 SSE） */
   async responses(ctx: Ctx): Promise<void> {
     this.ensureAuth(ctx);
-    const body = ctx.json ?? {};
-    const rawInput = typeof body.input === 'string' ? [{ role: 'user', content: body.input }] : Array.isArray(body.input) ? body.input : [];
-    const messages = rawInput.map((m: any) => ({
-      role: (m.role === 'system' ? 'system' : m.role === 'assistant' ? 'assistant' : 'user') as 'system' | 'assistant' | 'user',
-      content: flattenContent(m.content),
-    }));
-    if (body.instructions) messages.unshift({ role: 'system', content: flattenContent(body.instructions) });
-    const target = this.resolveTarget(String(body.model ?? ''));
-    const result = await this.callUpstream(messages, target.provider.id, target.model);
-    const id = `resp_${crypto.randomBytes(10).toString('hex')}`;
-    ctx.jsonRes(
-      200,
-      {
-        id,
-        object: 'response',
-        created_at: Math.floor(Date.now() / 1000),
-        status: 'completed',
-        model: body.model || target.model,
-        output: [{ id: uuid('msg'), type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: result.content, annotations: [] }] }],
-        usage: { input_tokens: result.usage.promptTokens, output_tokens: result.usage.completionTokens, total_tokens: result.usage.promptTokens + result.usage.completionTokens },
-      },
-      { 'access-control-allow-origin': '*' },
-    );
+    return this.bridge.responses(ctx);
   }
 }
 

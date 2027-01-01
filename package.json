@@ -1,6 +1,6 @@
 {
   "name": "nexuscontrol",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "NexusControl — 自托管 Agent 控制台（Web 控制台 + 状态机 + 密钥管理 + 模型网关 + 插件生态）",
   "license": "MIT",
   "engines": {
@@ -9,7 +9,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
-    "start": "node --enable-source-maps dist/server/main.js",
+    "start": "node --enable-source-maps dist/server/main.js server --foreground",
     "build": "tsc -p tsconfig.json && node scripts/copy-web.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -19,8 +19,10 @@
   "dependencies": {
     "@node-rs/argon2": "^2.0.2",
     "better-sqlite3": "^11.8.1",
+    "fflate": "^0.8.4",
     "ssh2": "^2.0.0",
-    "ws": "^8.23.4"
+    "ws": "^8.23.4",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.1",
@@ -30,8 +32,7 @@
     "@types/ws": "^8.18.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.5",
-    "yaml": "^2.9.1"
+    "vitest": "^3.0.5"
   },
   "allowScripts": {
     "better-sqlite3@11.10.0": true,
@@ -44,7 +45,8 @@
     "dist",
     "bin",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "publishConfig": {
     "access": "public",

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openSqlite, SqliteHandle } from './sqlite.js';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** 每个迁移必须幂等（可重复执行），便于 PostgreSQL 侧同名脚本对齐。 */
 export const MIGRATIONS: { id: string; sql: string }[] = [
@@ -429,6 +429,133 @@ CREATE TABLE IF NOT EXISTS terminal_logs (
   exit_code INTEGER,
   bytes INTEGER NOT NULL DEFAULT 0,
   log TEXT NOT NULL DEFAULT ''
+);
+`,
+  },
+  {
+    id: '0004_v040',
+    sql: `
+CREATE TABLE IF NOT EXISTS agent_takeovers (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  provider_id TEXT,
+  model TEXT NOT NULL,
+  files TEXT NOT NULL DEFAULT '[]',
+  meta TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  restored_at TEXT
+);
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  agent_id TEXT NOT NULL DEFAULT 'builtin',
+  model TEXT,
+  provider_id TEXT,
+  color TEXT NOT NULL DEFAULT '#2679d8',
+  soul TEXT NOT NULL DEFAULT '',
+  group_name TEXT,
+  working_dir TEXT,
+  authorized_roots TEXT NOT NULL DEFAULT '[]',
+  permission_mode TEXT NOT NULL DEFAULT 'same_as_chat',
+  template_id TEXT NOT NULL DEFAULT 'blank',
+  paused INTEGER NOT NULL DEFAULT 0,
+  allow_delegation INTEGER NOT NULL DEFAULT 0,
+  look_around_enabled INTEGER NOT NULL DEFAULT 0,
+  skills TEXT NOT NULL DEFAULT '[]',
+  schedules TEXT NOT NULL DEFAULT '[]',
+  channels TEXT NOT NULL DEFAULT '{}',
+  exec_config TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_chats (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'chat',
+  status TEXT NOT NULL DEFAULT 'idle',
+  session_id TEXT,
+  group_id TEXT,
+  created_at TEXT NOT NULL,
+  last_activity_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_messages (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT,
+  chat_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  agent_id TEXT,
+  content TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_messages_chat ON bot_messages(chat_id, created_at);
+CREATE TABLE IF NOT EXISTS bot_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  member_ids TEXT NOT NULL DEFAULT '[]',
+  mode TEXT NOT NULL DEFAULT 'parallel',
+  coordinator_id TEXT,
+  auto_relay INTEGER NOT NULL DEFAULT 0,
+  working_dir TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_grants (
+  id TEXT PRIMARY KEY,
+  source_bot_id TEXT NOT NULL,
+  target_bot_id TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'read_only',
+  note TEXT,
+  expires_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_delegations (
+  id TEXT PRIMARY KEY,
+  source_bot_id TEXT,
+  target_bot_id TEXT NOT NULL,
+  target_url TEXT,
+  scope TEXT NOT NULL DEFAULT 'read_only',
+  input TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result TEXT,
+  error TEXT,
+  direction TEXT NOT NULL DEFAULT 'outbound',
+  audit TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS skill_library (
+  slug TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'user',
+  project_root TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  source TEXT NOT NULL DEFAULT 'local',
+  dir_path TEXT NOT NULL,
+  body TEXT NOT NULL,
+  synced_targets TEXT NOT NULL DEFAULT '[]',
+  is_third_party INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (slug, scope, project_root)
+);
+CREATE TABLE IF NOT EXISTS gh_accounts (
+  id TEXT PRIMARY KEY,
+  login TEXT NOT NULL,
+  name TEXT,
+  avatar_url TEXT,
+  html_url TEXT,
+  credential_id TEXT,
+  scopes TEXT,
+  source TEXT NOT NULL DEFAULT 'pat',
+  api_url TEXT NOT NULL DEFAULT 'https://api.github.com',
+  created_at TEXT NOT NULL,
+  last_check_at TEXT
 );
 `,
   },

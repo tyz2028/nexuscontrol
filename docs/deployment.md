@@ -159,3 +159,11 @@ nexuscontrol doctor
 - 升级前先做一次备份（`POST /api/backups` 或 `./deploy.sh backup`）。
 - 迁移脚本可重复执行（`schema_migrations` 表去重，`CREATE TABLE IF NOT EXISTS`）；禁止降级到旧版本（旧版本不会识别新 schema，需用升级前备份恢复）。
 - 拉取新镜像后 `./deploy.sh up` 会重建容器并保留 `./data`。
+
+---
+
+## v0.4.0 补充：默认后台守护与云托管入口
+
+- npm 安装后直接在终端执行 `nexuscontrol` 或 `nexuscontrol server` 现在默认作为**后台守护进程**启动（父进程立即退出，日志写入 `<dataDir>/nexus-server.log`，PID 写入 `<dataDir>/nexus-server.pid`），使用 `nexuscontrol status`、`nexuscontrol logs -f` 和 `nexuscontrol stop` 管理。systemd、Docker、launchd 等托管场景会自动或应显式使用 `server --foreground`。
+- 原生配置接管若需离线恢复，可执行 `nexuscontrol restore-providers`（无需服务在线或解锁密钥库）。
+- 部署到 Vercel、Cloudflare Workers（D1 边缘版）或 Cloudflare Containers（完整镜像）的完整步骤与限制说明见 [cloudflare-and-vercel.md](cloudflare-and-vercel.md)。

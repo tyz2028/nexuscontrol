@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/nexus-ci
           NEXUS_DATA_DIR=/tmp/nexus-ci NEXUS_PORT=8099 NEXUS_LOG_SILENT=1 \
-            node dist/server/main.js > /tmp/nexus-ci.log 2>&1 &
+            node dist/server/main.js server --foreground > /tmp/nexus-ci.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           for _ in $(seq 1 30); do

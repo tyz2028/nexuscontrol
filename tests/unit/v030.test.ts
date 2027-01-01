@@ -93,7 +93,7 @@ describe('v0.3.0 默认绑定、默认凭据与纯 JS 运行时', () => {
 
   it('直接运行 CLI 服务端（不设 NEXUS_BIND / NEXUS_ADMIN_PASSWORD）：默认监听 0.0.0.0 且 root/123456 可登录', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-cli03-'));
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts', 'server', '--port', '0'], {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts', 'server', '--port', '0', '--foreground'], {
       env: { ...process.env, NEXUS_DATA_DIR: dataDir, NEXUS_LOG_SILENT: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

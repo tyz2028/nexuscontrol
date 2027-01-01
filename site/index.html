@@ -282,11 +282,11 @@ footer{
 <header id="top">
   <div class="container">
     <img src="assets/logo.png" alt="NexusControl 头像 Logo" class="hero-avatar"/>
-    <div class="hero-badge"><span class="dot"></span>v0.3.0 · 服务端 + 客户端 + 内置安卓运行时 · MIT 许可</div>
+    <div class="hero-badge"><span class="dot"></span>v0.4.0 · 服务端 + 客户端 + 内置安卓运行时 · MIT 许可</div>
     <h1>把 Agent 基础设施<br>收进一个<span class="grad">自己的控制台</span></h1>
     <p class="hero-sub">
-      NexusControl 自托管 Agent 控制台 v0.3.0：服务端一体化部署（默认 0.0.0.0，root / 123456 登录后可改）、轻客户端随时接入、
-      原生登录 Octopus 接管云主机与额度池、16+ 服务商预设与跨机外部统一网关，Android 端内置 Node 运行时可直接在手机本地跑服务端。
+      NexusControl 自托管 Agent 控制台 v0.4.0：默认后台守护不再刷日志，一个控制台接管 Codex / Claude Code / ZCode / CodeBuddy / DeepSeek Harness；
+      BOT 常驻团队自主协作与 /handoff 接力、12 款原生工具 + Octopus 官方 36+ 插件双市场、SKILL.md 技能同步与 GitHub 工作台，支持 Vercel 与 Cloudflare Workers 部署。
     </p>
     <div class="hero-actions">
       <a class="btn btn-primary" href="#install">立即安装</a>
@@ -306,16 +306,19 @@ footer{
       <span>deb / rpm</span>
       <span>Android APK</span>
       <span>iOS / PWA</span>
-      <span>插件市场</span>
+      <span>插件双市场</span>
+      <span>后台守护启动</span>
+      <span>接管 5 大编码 CLI</span>
+      <span>BOT 常驻团队</span>
     </div>
     <div class="hero-shot">
       <div class="shot-glow"></div>
       <img src="assets/03-dashboard.png" alt="NexusControl 总览仪表盘" width="1440" height="900">
     </div>
     <div class="stats">
-      <div class="stat reveal"><b>88+</b><span>单元与集成测试</span></div>
-      <div class="stat reveal"><b>15</b><span>Playwright E2E</span></div>
-      <div class="stat reveal"><b>16+</b><span>模型服务商预设</span></div>
+      <div class="stat reveal"><b>100</b><span>单元与集成测试</span></div>
+      <div class="stat reveal"><b>20</b><span>Playwright E2E</span></div>
+      <div class="stat reveal"><b>19</b><span>可接管编码智能体</span></div>
       <div class="stat reveal"><b>12+</b><span>发行产物（全平台）</span></div>
     </div>
   </div>
@@ -338,7 +341,21 @@ footer{
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="2.5"/><path d="M9 7V4.5M15 7V4.5M8.5 12h7M8.5 15h4"/></svg></div><h3>模型与多 Agent</h3><p>OpenAI / Anthropic / Ollama 协议网关、路由表、三层提示词、三维权限矩阵、Boot 编排与人设体系。</p></div>
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div><h3>PWA 与移动端</h3><p>可安装到主屏幕的离线壳；Android / iOS / 鸿蒙原生壳；暗色卡片仪表盘，中英双语，移动端底部 Tab。</p></div>
     </div>
-    <h3 style="margin:36px 0 16px;font-size:20px">v0.3.0 新增亮点</h3>
+    <h3 style="margin:36px 0 16px;font-size:20px">v0.4.0 六大核心升级（对应真实使用需求）</h3>
+    <div class="grid grid-4" style="margin-bottom:20px">
+      <div class="card reveal"><h3>1. 默认后台运行，不再刷屏</h3><p>终端执行 nexuscontrol 立即转后台守护并退出父进程，日志写入文件。配套 <b>nexuscontrol status / logs -f / stop</b>；Docker、systemd 与安卓自动使用前台参数正确托管。</p></div>
+      <div class="card reveal"><h3>2. 一个 Agent 接管编码工具</h3><p>对标 Octopus 原生接管格式，支持 Codex、Claude Code、ZCode、CodeBuddy、DeepSeek Harness 等 19 个工具。隔离配置不污染个人环境；原生接管自动备份快照并支持一键恢复与离线恢复。模型网关完整透传工具调用。</p></div>
+      <div class="card reveal"><h3>3. 看得见的插件市场一键安装</h3><p>侧栏独立「插件市场」：12 款零权限原生工具离线秒装即用；Octopus 官方在线 36+ 插件与主题支持搜索分类、SHA-256 校验与 VM 沙箱桥运行 MCP 工具，主题包一键应用全局生效。</p></div>
+      <div class="card reveal"><h3>4. 工作技能 + BOT 接管团队</h3><p>12 个内置 SKILL.md 技能一键同步到 8 种客户端目录。BOT 拥有 SOUL.md 人格与 MEMORY.md 记忆，真正拉起编码 CLI 干活，支持目录白名单、Grant 授权的 /handoff 接力、多 Bot 群组、定时与 Webhook/Telegram。</p></div>
+      <div class="card reveal"><h3>5. 连接 GitHub 与 Git 工作台</h3><p>PAT 密钥库加密保存或 OAuth 设备码登录；管理仓库、Issues、PR、Actions 与 Releases；本地安全 git clone（Token 绝不写入 .git/config）、Worktree 并行与 Webhook HMAC 验签自动触发 BOT。</p></div>
+      <div class="card reveal"><h3>6. Vercel 与 Cloudflare 双云适配</h3><p>支持 Vercel 一键部署（Serverless 流式代理到常驻源站 NEXUS_SERVER_URL）；内置 Cloudflare Workers + D1 + Web Crypto 边缘版（加密密钥库与双协议模型网关、Actions 自动部署），亦可用 Cloudflare Containers 跑完整镜像。</p></div>
+    </div>
+    <div class="row" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:24px">
+      <a class="btn btn-primary" href="https://vercel.com/new/import?s=https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">Deploy with Vercel（一键导入）</a>
+      <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/cloudflare-and-vercel.md" target="_blank" rel="noopener">Cloudflare Workers 部署指南</a>
+      <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/agents-and-bots.md" target="_blank" rel="noopener">Agent 接管与 BOT 手册</a>
+    </div>
+    <h3 style="margin:36px 0 16px;font-size:20px">此前版本能力一览</h3>
     <div class="grid grid-4">
       <div class="card reveal"><h3>服务端 + 轻客户端</h3><p><b>nexuscontrol server</b> 一体化整合全部功能并默认绑定 0.0.0.0:8080；<b>nexuscontrol client</b> 本地只做壳与反向代理，填地址、用户名、密码即可登录任意机器。</p></div>
       <div class="card reveal"><h3>默认凭据开箱即登</h3><p>默认自动初始化 <b>root / 123456</b>，登录后醒目横幅提醒改密，可同改用户名与强密码；支持设置 NEXUS_DEFAULT_CREDENTIALS=0 恢复首次设密向导。</p></div>
@@ -361,7 +378,12 @@ footer{
     </div>
     <div class="shot-tabs reveal">
       <button class="shot-tab active" data-src="assets/03-dashboard.png">总览仪表盘</button>
-      <button class="shot-tab" data-src="assets/11-plugins.png">插件运行时与市场</button>
+      <button class="shot-tab" data-src="assets/18-agents.png">智能体接管中心</button>
+      <button class="shot-tab" data-src="assets/19-market.png">插件双市场</button>
+      <button class="shot-tab" data-src="assets/20-bots.png">BOT 常驻团队</button>
+      <button class="shot-tab" data-src="assets/21-skills.png">工作技能库</button>
+      <button class="shot-tab" data-src="assets/22-github.png">GitHub 工作台</button>
+      <button class="shot-tab" data-src="assets/11-plugins.png">插件运行时（旧版）</button>
       <button class="shot-tab" data-src="assets/12-infra.png">基础设施 / 隧道</button>
       <button class="shot-tab" data-src="assets/13-ops.png">运维 / 终端 / 诊断</button>
       <button class="shot-tab" data-src="assets/04-models.png">模型与外部网关</button>
@@ -388,8 +410,8 @@ footer{
         <code>docker pull ghcr.io/tyz2028/nexuscontrol:latest &amp;&amp; docker run -d --name nexuscontrol -p 8080:8080 -v nexus-data:/data ghcr.io/tyz2028/nexuscontrol:latest</code>
       </div>
       <div class="install-row">
-        <div class="plat">服务端（一体化） <small>npm 安装 · 0.0.0.0:8080</small></div>
-        <code>npm install -g nexuscontrol &amp;&amp; nexuscontrol server</code>
+        <div class="plat">服务端（一体化） <small>npm 安装 · 默认后台守护不刷屏</small></div>
+        <code>npm install -g nexuscontrol &amp;&amp; nexuscontrol  # 查看/停止：nexuscontrol status | stop</code>
       </div>
       <div class="install-row">
         <div class="plat">轻客户端 <small>填服务端地址 + 账号密码</small></div>
@@ -409,7 +431,7 @@ footer{
       </div>
       <div class="install-row">
         <div class="plat">Android <small>内置本地运行时 APK</small></div>
-        <code>Releases 页下载 nexuscontrol-v0.3.0-android.apk 安装，可选「本地运行」或「连接远端」</code>
+        <code>Releases 页下载 nexuscontrol-v0.4.0-android.apk 安装，可选「本地运行」或「连接远端」</code>
       </div>
     </div>
     <div class="grid grid-2" style="margin-top:18px">
@@ -449,7 +471,7 @@ footer{
       <p class="section-sub">MIT 许可，Issue / PR 模板、贡献指南、安全披露与 ADR 齐全；插件市场独立仓库可自建。</p>
       <div class="cta-actions">
         <a class="btn btn-primary" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">Star on GitHub</a>
-        <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载 v0.3.0</a>
+        <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载 v0.4.0</a>
         <a class="btn btn-ghost" href="https://www.npmjs.com/package/nexuscontrol" target="_blank" rel="noopener">npm 包主页</a>
         <a class="btn btn-ghost" href="https://github.com/tyz2028/nexus-plugins" target="_blank" rel="noopener">插件市场</a>
       </div>
@@ -469,7 +491,10 @@ footer{
       <a href="https://github.com/tyz2028/nexuscontrol/blob/main/CHANGELOG.md" target="_blank" rel="noopener">更新日志</a>
       <a href="https://github.com/tyz2028/nexuscontrol/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">参与贡献</a>
       <a href="https://github.com/tyz2028/nexuscontrol/blob/main/SECURITY.md" target="_blank" rel="noopener">安全披露</a>
-      <a href="https://github.com/tyz2028/nexus-plugins" target="_blank" rel="noopener">插件市场</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/agents-and-bots.md" target="_blank" rel="noopener">Agent 与 BOT 文档</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/plugins-and-skills.md" target="_blank" rel="noopener">插件与技能文档</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/github.md" target="_blank" rel="noopener">GitHub 文档</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/docs/cloudflare-and-vercel.md" target="_blank" rel="noopener">Vercel / Cloudflare</a>
     </div>
   </div>
 </footer>

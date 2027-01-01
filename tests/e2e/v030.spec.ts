@@ -11,7 +11,7 @@ let server: ChildProcess | undefined;
 
 test.beforeAll(async () => {
   fs.rmSync(DATA, { recursive: true, force: true });
-  server = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts', 'server', '--port', String(PORT)], {
+  server = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts', 'server', '--foreground', '--port', String(PORT)], {
     cwd: process.cwd(),
     env: { ...process.env, NEXUS_DATA_DIR: DATA, NEXUS_LOG_SILENT: '1', NEXUS_RATE_AUTH_PER_MIN: '10000' },
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -45,4 +45,4 @@ npm run build          # tsc + 复制前端与插件宿主
 
 ## 表达规范：禁用 emoji
 
-界面文案、文档、CLI 输出与 Release Notes 中不使用 emoji 或装饰性符号（如 ✅、🚀、⭐、✔/✘）；状态用中文文字（`已完成`、`部分完成`）或 `[OK]` / `[WARN]` / `[FAIL]` 表达，图标使用内联 SVG 或 `src/web/icons/` 中的图片资源。
+界面文案、文档、CLI 输出与 Release Notes 中不使用 emoji 或装饰性符号（包括勾叉类、火箭、星星等 Unicode 图形符号）；状态用中文文字（`已完成`、`部分完成`）或 `[OK]` / `[WARN]` / `[FAIL]` 表达，图标使用内联 SVG 或 `src/web/icons/` 中的图片资源。
