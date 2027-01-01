@@ -1,6 +1,6 @@
 {
   "name": "nexuscontrol",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "NexusControl — 自托管 Agent 控制台（Web 控制台 + 状态机 + 密钥管理 + 模型网关 + 插件生态）",
   "license": "MIT",
