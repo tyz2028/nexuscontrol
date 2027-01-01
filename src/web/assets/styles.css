@@ -152,7 +152,8 @@ tr:last-child td { border-bottom: none; }
   backdrop-filter: blur(10px);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; font-weight: 700; font-size: 16px; }
-.brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent); }
+.brand-logo { width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0; }
+.user-avatar { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--border); background: #f0f0f0; object-fit: cover; }
 .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; overflow-y: auto; }
 .nav-item {
   display: flex; flex-direction: row; align-items: center; gap: 10px;

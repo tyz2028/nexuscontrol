@@ -1,5 +1,7 @@
 # NexusControl
 
+<p align="center"><img src="docs/assets/cover.png" alt="NexusControl 封面" width="100%" /></p>
+
 [![CI & Release](https://github.com/tyz2028/nexuscontrol/actions/workflows/release.yml/badge.svg)](https://github.com/tyz2028/nexuscontrol/actions/workflows/release.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tyz2028/nexuscontrol?display_name=tag)](https://github.com/tyz2028/nexuscontrol/releases/latest)
 [![npm](https://img.shields.io/npm/v/nexuscontrol)](https://www.npmjs.com/package/nexuscontrol)
@@ -73,7 +75,7 @@ docker run -d --name nexus -p 8080:8080 \
 | 密钥管理 | 设置与安全 | Argon2id(64MiB,t=3,p=4) → KEK → 包裹随机 DEK；改密全量重加密；恢复密钥重置 |
 | 状态机 | 任务与 Agent | Task / Run / Step 三层枚举，幂等键，崩溃恢复策略 rerun/skip/fail |
 | 通知 | 设置与安全 | at-least-once、退避 1m/5m/30m、超 3 次死信、可重投；渠道含站内、Webhook、Telegram、飞书 |
-| 模型与协议 | 模型与协议 | 供应商绑定（AES-256-GCM）、OpenAI ↔ Anthropic ↔ Ollama 协议网关、路由表、三层提示词、权限矩阵 |
+| 模型与协议 | 模型与协议 | 供应商绑定（AES-256-GCM）、OpenAI / Anthropic / Ollama 协议网关、路由表、三层提示词、权限矩阵 |
 | 翻译 | 模型与协议 | LibreTranslate 兼容后端、回译校验、失败只显示原文 + 原因 |
 | 多 Agent 编排 | 任务与 Agent | Boot 编排器拆解 规划→编码→审查、角色路由、五层人设、SSE 状态驱动吉祥物 |
 | 福利聚合 | 福利聚合 | 官方 API → 浏览器接管 → 不支持三档降级，按时区日切，有效期分档 |
@@ -185,24 +187,24 @@ node scripts/build-registry.mjs                # 打包 tgz、计算 sha256、�
 
 | 阶段 | 状态 | 已交付 | 未交付 / 偏差 |
 | --- | --- | --- | --- |
-| 0 ADR | ✅ | `docs/adr/001`–`010` 定稿 | — |
-| 1a 骨架+模式+密码+WAL | ✅ | 首次设密、本地/远程探测、端口冲突提示、WAL+busy_timeout=5000、单写者队列、响应式 UI、崩溃重启数据保留 | 「远程模式」是探测引导，不是跨实例反向代理 |
-| 1b 状态机+Notifier+边界 | ✅ | 三层状态机/幂等/崩溃恢复（含真实 SIGKILL 子进程）、Notifier 契约+死信+重投、SSE、审计 | — |
-| 1.5 密钥管理 | ✅ | Argon2id、全量重加密、恢复密钥、令牌撤销、备份密码不匹配显式拒绝 | — |
-| 2 模型与协议层 | 🟡 | 供应商绑定、凭证加密不回显、协议转换网关、路由表、三层提示词、翻译降级 | 未接 Claude Code / Codex 客户端壳；思考深度未按会话持久化 |
-| 3 多 Agent 编排 | 🟡 | Boot 编排器、角色路由、Task/Run/Step 复用、人设 CRUD/导出、SSE→吉祥物 | 浏览器 CDP 接管未实现；跨进程 Agent 进程未落地 |
-| 4 基础设施管理 | ✅ | SSH 凭证/执行/转发、节点探测、cloudflared 免登录隧道（绑定 0.0.0.0）、统一 ingress | 浏览器 CDP 远程接管仍缺；节点仅做健康探测，未做任务调度 |
-| 5 可观测性与福利 | ✅ | 用量聚合、福利三档降级、监控页、预算阈值告警（幂等）、告警多渠道分发 | 福利「浏览器接管领取」未接（依赖阶段 3 CDP） |
-| 6 外部服务连接 | ✅ | GitHub / GitLab / HTTP / Webhook 连接器，SSRF 防护、同源校验、读写 scope 与调用审计 | 邮箱 / MCP / Vercel 专用连接器未单独实现，可用通用 HTTP 连接器替代 |
-| 7 扩展与插件 | ✅ | 插件运行时（`--permission` + vm 沙箱）、三档安全模式、权限审批、Ed25519 验签、Skills 同步、插件市场（独立仓库） | 应用挂载（把插件作为独立页面挂进导航）未实现 |
-| 8 权限/外观/粘性 | ✅ | 三维权限矩阵、设备授权流、匿名白名单过滤、外观中心、Telegram/飞书通知真实发送 | 外部 IM 测试依赖真实凭据（单测用本地假服务） |
-| 9 监控与定时任务 | ✅ | 控制台指标、五阶段定时任务、断点续跑、通知集成、诊断页、压测报告 | Beszel/Netdata 仅部署模板 |
-| 10 数据生命周期 | ✅ | VACUUM INTO 快照、恢复前快照+回滚、保留策略定时清理、本地/WebDAV/S3 多目标分发 | 一键迁移、选择性恢复、pg_dump 未做 |
-| 11 终端适配与安卓更新 | 🟡 | Web 终端（WebSocket，Cookie+同源校验，日志留痕）、Android/iOS/鸿蒙原生壳与 PWA | 无 PTY 环境降级为行模式；iOS/鸿蒙成品包需自签（CI 产出未签名 IPA，鸿蒙给源码） |
-| 12 Docker 一键部署 | ✅ | 多阶段 Dockerfile、compose、deploy.sh、健康检查、绑定/密码强约束 | 沙箱内 `docker stats` 不可读，内存以 `/api/system/metrics` 与压测为准 |
-| 13 外观与吉祥物 | ✅ | 全套外观 API、背景魔数校验、主题 CSS 校验、五态吉祥物、自定义包校验 | 自定义吉祥物包仅支持 JSON |
-| 14 插件标准仓库 | ✅ | 包结构、生命周期、市场索引、Ed25519 验签、内置插件、独立市场仓库 `tyz2028/nexus-plugins` | 应用挂载未做 |
-| 15 全平台发行 | ✅ | npm、deb、rpm、Linux 预构建包、Windows 安装器/便携包、macOS、Android APK、iOS 未签名 IPA、鸿蒙源码、PWA | 本沙箱内 cloudflared Quick Tunnel 受出口 IP 限流（429）未能测通公网 URL，二进制下载、启动与错误呈现已验证；iOS 未签名包在 CI 由 macOS runner 构建 |
+| 0 ADR | 已完成 | `docs/adr/001`–`010` 定稿 | — |
+| 1a 骨架+模式+密码+WAL | 已完成 | 首次设密、本地/远程探测、端口冲突提示、WAL+busy_timeout=5000、单写者队列、响应式 UI、崩溃重启数据保留 | 「远程模式」是探测引导，不是跨实例反向代理 |
+| 1b 状态机+Notifier+边界 | 已完成 | 三层状态机/幂等/崩溃恢复（含真实 SIGKILL 子进程）、Notifier 契约+死信+重投、SSE、审计 | — |
+| 1.5 密钥管理 | 已完成 | Argon2id、全量重加密、恢复密钥、令牌撤销、备份密码不匹配显式拒绝 | — |
+| 2 模型与协议层 | 部分完成 | 供应商绑定、凭证加密不回显、协议转换网关、路由表、三层提示词、翻译降级 | 未接 Claude Code / Codex 客户端壳；思考深度未按会话持久化 |
+| 3 多 Agent 编排 | 部分完成 | Boot 编排器、角色路由、Task/Run/Step 复用、人设 CRUD/导出、SSE→吉祥物 | 浏览器 CDP 接管未实现；跨进程 Agent 进程未落地 |
+| 4 基础设施管理 | 已完成 | SSH 凭证/执行/转发、节点探测、cloudflared 免登录隧道（绑定 0.0.0.0）、统一 ingress | 浏览器 CDP 远程接管仍缺；节点仅做健康探测，未做任务调度 |
+| 5 可观测性与福利 | 已完成 | 用量聚合、福利三档降级、监控页、预算阈值告警（幂等）、告警多渠道分发 | 福利「浏览器接管领取」未接（依赖阶段 3 CDP） |
+| 6 外部服务连接 | 已完成 | GitHub / GitLab / HTTP / Webhook 连接器，SSRF 防护、同源校验、读写 scope 与调用审计 | 邮箱 / MCP / Vercel 专用连接器未单独实现，可用通用 HTTP 连接器替代 |
+| 7 扩展与插件 | 已完成 | 插件运行时（`--permission` + vm 沙箱）、三档安全模式、权限审批、Ed25519 验签、Skills 同步、插件市场（独立仓库） | 应用挂载（把插件作为独立页面挂进导航）未实现 |
+| 8 权限/外观/粘性 | 已完成 | 三维权限矩阵、设备授权流、匿名白名单过滤、外观中心、Telegram/飞书通知真实发送 | 外部 IM 测试依赖真实凭据（单测用本地假服务） |
+| 9 监控与定时任务 | 已完成 | 控制台指标、五阶段定时任务、断点续跑、通知集成、诊断页、压测报告 | Beszel/Netdata 仅部署模板 |
+| 10 数据生命周期 | 已完成 | VACUUM INTO 快照、恢复前快照+回滚、保留策略定时清理、本地/WebDAV/S3 多目标分发 | 一键迁移、选择性恢复、pg_dump 未做 |
+| 11 终端适配与安卓更新 | 部分完成 | Web 终端（WebSocket，Cookie+同源校验，日志留痕）、Android/iOS/鸿蒙原生壳与 PWA | 无 PTY 环境降级为行模式；iOS/鸿蒙成品包需自签（CI 产出未签名 IPA，鸿蒙给源码） |
+| 12 Docker 一键部署 | 已完成 | 多阶段 Dockerfile、compose、deploy.sh、健康检查、绑定/密码强约束 | 沙箱内 `docker stats` 不可读，内存以 `/api/system/metrics` 与压测为准 |
+| 13 外观与吉祥物 | 已完成 | 全套外观 API、背景魔数校验、主题 CSS 校验、五态吉祥物、自定义包校验 | 自定义吉祥物包仅支持 JSON |
+| 14 插件标准仓库 | 已完成 | 包结构、生命周期、市场索引、Ed25519 验签、内置插件、独立市场仓库 `tyz2028/nexus-plugins` | 应用挂载未做 |
+| 15 全平台发行 | 已完成 | npm、deb、rpm、Linux 预构建包、Windows 安装器/便携包、macOS、Android APK、iOS 未签名 IPA、鸿蒙源码、PWA | 本沙箱内 cloudflared Quick Tunnel 受出口 IP 限流（429）未能测通公网 URL，二进制下载、启动与错误呈现已验证；iOS 未签名包在 CI 由 macOS runner 构建 |
 
 ---
 

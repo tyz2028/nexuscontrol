@@ -2,6 +2,15 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，每个版本由 GitHub Actions 自动发布到 npm、GitHub Releases 与 GHCR。
 
+## [0.2.3] - 2027-01-01
+
+### 新增与变更
+
+- **品牌头像与封面**：采用新像素头像作为软件图标、封面与头像标识——替换 Web favicon、PWA 图标（含 maskable）、侧边栏品牌 Logo、顶栏用户头像、登录/分享封面图，以及 Windows `.ico`、Linux 桌面图标（deb/rpm 内）、Android `ic_launcher`、iOS AppIcon、鸿蒙 `app_icon`。
+- **封面横幅**：新增 `docs/assets/cover.png`（README 顶部与介绍页 og:image）及像素原图 `docs/assets/avatar.png`（可直接用作头像上传）。
+- **图标生成脚本**：`scripts/make-brand.py` 基于 12×12 像素矩阵无损缩放生成全部尺寸图标，无插值模糊。
+- **全仓禁用 emoji**：清理 README 状态表、控制台文案、doctor 输出（改为 `[OK]`/`[WARN]`/`[FAIL]`）与产品介绍页中的 emoji/装饰符号；在 `CONTRIBUTING.md` 中约定后续提交禁用 emoji。
+
 ## [0.2.2] - 2027-01-01
 
 ### 新增

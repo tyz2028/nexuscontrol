@@ -313,7 +313,7 @@ function shellHTML() {
   const p = S.pub;
   return `<div class="shell">
     <aside class="sidebar">
-      <div class="brand"><span class="brand-dot"></span>${esc(p?.sidebarName ?? 'NexusControl')}</div>
+      <div class="brand"><img class="brand-logo" src="/icons/logo.png" alt=""/>${esc(p?.sidebarName ?? 'NexusControl')}</div>
       <nav class="nav">${NAV.map((v) => `<button class="nav-item ${S.view === v ? 'active' : ''}" data-action="nav" data-view="${v}">${ICONS[v]}<span>${esc(t(`nav.${v}`))}</span></button>`).join('')}</nav>
       <div class="sidebar-foot">
         <img id="mascot-side" src="/api/ui/mascot/${encodeURIComponent(p?.mascot.id ?? 'nova')}/sprite/${S.mood}" alt=""/>
@@ -324,6 +324,7 @@ function shellHTML() {
       <header class="topbar">
         <h1>${esc(t(`nav.${S.view}`))}</h1>
         <span class="pill" id="sse-pill"><span class="dot" id="sse-dot"></span>实时</span>
+        <img class="user-avatar" src="/icons/avatar.png" alt="头像" title="NexusControl" />
         <button class="icon-btn" data-action="lang">${S.lang === 'zh' ? 'EN' : '中'}</button>
         <button class="icon-btn" data-action="go-notifications">通知${unread}</button>
         <button class="icon-btn" data-action="logout">${t('common.logout')}</button>
@@ -484,7 +485,7 @@ function viewModels() {
         <label class="field">API Key（仅服务端加密存储，不回显）<input name="apiKey" type="password" autocomplete="off" placeholder="sk-…"/></label>
         <div class="row"><button>添加供应商</button></div>
       </form>
-      <p class="muted small" style="margin-top:8px">协议翻译网关：Claude Code 走 OpenAI 模型、Codex 走 DeepSeek 时由服务端统一转换请求/响应格式（openai ↔ anthropic ↔ ollama）。</p>
+      <p class="muted small" style="margin-top:8px">协议翻译网关：Claude Code 走 OpenAI 模型、Codex 走 DeepSeek 时由服务端统一转换请求/响应格式（openai / anthropic / ollama）。</p>
     </div>
 
     <div class="card">
@@ -921,7 +922,7 @@ function viewInfra() {
     <p class="muted small">统一管理 GitHub / GitLab / 通用 HTTP API；配置加密存储，按读/写权限与同源策略限制调用，所有调用记入审计。</p>
     ${(conns.items || []).length ? `<div class="grid two" style="margin-top:10px">${conns.items.map((c) => `<div class="list-item">
       <div class="row between"><div><b>${esc(c.name)}</b> <span class="pill">${esc(c.kind)}</span></div><span class="pill ${pillClass(c.status)}">${esc(c.status)}</span></div>
-      <div class="muted small mono">${esc(c.baseUrl || '')} · 读 ${c.scopes?.read ? '✓' : '✗'} / 写 ${c.scopes?.write ? '✓' : '✗'}</div>
+      <div class="muted small mono">${esc(c.baseUrl || '')} · 读 ${c.scopes?.read ? '允许' : '禁止'} / 写 ${c.scopes?.write ? '允许' : '禁止'}</div>
       <div class="row" style="margin-top:6px">
         <input id="conn-path-${esc(c.id)}" class="grow mono" placeholder="请求路径，例如 /user 或 /repos/owner/repo"/>
         <button class="small ghost" data-action="conn-test" data-id="${esc(c.id)}">测试</button>

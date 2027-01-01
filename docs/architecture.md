@@ -153,4 +153,4 @@ Step : PENDING → RUNNING → COMPLETED | FAILED | SKIPPED | RETRYING
 | 保留与备份目标 | `retention.ts`、`backup-targets.ts` | 策略存 settings 表，清理限数据目录内；WebDAV PUT 与 S3 手写 SigV4，列表掩码密钥 |
 | Web 终端 | `terminal.ts` | `ws` noServer upgrade，校验 Cookie 与 Origin 同源，`maxPayload 64K`，空闲 15 分钟断开，输出写入 `terminal_logs` |
 | 诊断 | `diagnostics.ts` | 数据库 integrity/WAL/版本、磁盘/内存、绑定暴露面、cloudflared、通知死信、隧道状态 |
-| 启动编排 | `main.ts` | `--tunnel` 强制 `NEXUS_BIND=0.0.0.0` + 自动隧道；`doctor` 输出 ✔/!/✘ 检查项；`runHousekeeping` 每 60s 评估预算、每 6h 执行保留清理 |
+| 启动编排 | `main.ts` | `--tunnel` 强制 `NEXUS_BIND=0.0.0.0` + 自动隧道；`doctor` 输出 `[OK]` / `[WARN]` / `[FAIL]` 检查项；`runHousekeeping` 每 60s 评估预算、每 6h 执行保留清理 |

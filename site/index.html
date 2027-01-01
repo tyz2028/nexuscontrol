@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NexusControl — 自托管 Agent 控制台</title>
 <meta name="description" content="NexusControl 是开源的自托管 Agent 控制台：插件运行时与市场、内网穿透、SSH、告警预算、Web 终端、全平台安装包。数据与密钥始终在你自己手里。">
-<link rel="icon" type="image/png" href="assets/preview.png">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<meta property="og:title" content="NexusControl — 自托管 Agent 控制台">
+<meta property="og:description" content="插件市场、免登录隧道、多 Agent 编排与全平台客户端，数据与密钥始终在你手里。">
+<meta property="og:image" content="https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/docs/assets/cover.png">
 <style>
 :root{
   --bg:#0c1017;
@@ -67,7 +71,7 @@ nav{
 }
 .nav-inner{display:flex;align-items:center;justify-content:space-between;height:64px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.2px}
-.brand-dot{width:12px;height:12px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 0 16px var(--accent)}
+.site-logo{width:32px;height:32px;border-radius:8px;display:block}
 .nav-links{display:flex;align-items:center;gap:26px;font-size:14.5px;color:var(--muted)}
 .nav-links a:hover{color:var(--text)}
 .btn{
@@ -84,6 +88,7 @@ nav{
 
 /* Hero */
 header{position:relative;z-index:1;padding:96px 0 72px;text-align:center}
+.hero-avatar{width:84px;height:84px;border-radius:20px;display:block;margin:0 auto 22px;box-shadow:0 12px 32px rgba(38,121,216,.22)}
 .hero-badge{
   display:inline-flex;align-items:center;gap:8px;
   padding:7px 15px;border-radius:999px;font-size:13px;color:var(--muted);
@@ -262,7 +267,7 @@ footer{
 
 <nav>
   <div class="container nav-inner">
-    <a class="brand" href="#top"><span class="brand-dot"></span>NexusControl</a>
+    <a class="brand" href="#top"><img src="assets/logo.png" alt="NexusControl Logo" class="site-logo"/>NexusControl</a>
     <div class="nav-links">
       <a href="#features">功能</a>
       <a href="#showcase">界面</a>
@@ -270,12 +275,13 @@ footer{
       <a href="#security">安全</a>
       <a href="#oss">开源</a>
     </div>
-    <a class="btn btn-primary nav-cta" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">GitHub ★</a>
+    <a class="btn btn-primary nav-cta" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">GitHub</a>
   </div>
 </nav>
 
 <header id="top">
   <div class="container">
+    <img src="assets/logo.png" alt="NexusControl 头像 Logo" class="hero-avatar"/>
     <div class="hero-badge"><span class="dot"></span>v0.2.x · 开源可自托管 · MIT 许可</div>
     <h1>把 Agent 基础设施<br>收进一个<span class="grad">自己的控制台</span></h1>
     <p class="hero-sub">
@@ -286,7 +292,7 @@ footer{
       <a class="btn btn-primary" href="#install">立即安装</a>
       <button class="copy-cmd" id="copyMain" type="button">
         <span id="copyMainText">npm install -g nexuscontrol</span>
-        <span class="copied" id="copyMainDone">已复制 ✓</span>
+        <span class="copied" id="copyMainDone">已复制</span>
       </button>
       <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载全平台安装包</a>
     </div>
@@ -326,7 +332,7 @@ footer{
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a10 10 0 0 1 15 0"/><path d="M7.5 13.2a6 6 0 0 1 9 0"/><circle cx="12" cy="17" r="1.6"/><path d="M12 18.5V21"/></svg></div><h3>告警与用量预算</h3><p>阈值预算幂等触发，告警分发到站内、Webhook、Telegram 与飞书；通知 at-least-once，退避重投与死信。</p></div>
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><h3>多目标备份</h3><p>VACUUM INTO 一致性快照，分发到本地 / WebDAV / S3（SigV4）；保留策略自动清理审计、日志与历史备份。</p></div>
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 14h12"/></svg></div><h3>Web 终端</h3><p>浏览器内 Shell，会话鉴权 + 同源校验，命令与输出留痕；无 PTY 环境自动降级为行模式。</p></div>
-      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="2.5"/><path d="M9 7V4.5M15 7V4.5M8.5 12h7M8.5 15h4"/></svg></div><h3>模型与多 Agent</h3><p>OpenAI ↔ Anthropic ↔ Ollama 协议网关、路由表、三层提示词、三维权限矩阵、Boot 编排与人设体系。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="2.5"/><path d="M9 7V4.5M15 7V4.5M8.5 12h7M8.5 15h4"/></svg></div><h3>模型与多 Agent</h3><p>OpenAI / Anthropic / Ollama 协议网关、路由表、三层提示词、三维权限矩阵、Boot 编排与人设体系。</p></div>
       <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div><h3>PWA 与移动端</h3><p>可安装到主屏幕的离线壳；Android / iOS / 鸿蒙原生壳；暗色卡片仪表盘，中英双语，移动端底部 Tab。</p></div>
     </div>
   </div>
@@ -389,7 +395,7 @@ footer{
       </div>
       <div class="card reveal">
         <h3>环境体检</h3>
-        <p>运行 <b>nexuscontrol doctor</b>：检查 Node 版本、数据目录、SQLite 完整性与 WAL、端口占用、公网暴露面与隧道二进制，✔/✘ 一目了然。</p>
+        <p>运行 <b>nexuscontrol doctor</b>：检查 Node 版本、数据目录、SQLite 完整性与 WAL、端口占用、公网暴露面与隧道二进制，通过项与问题项一目了然。</p>
       </div>
     </div>
   </div>
@@ -418,7 +424,7 @@ footer{
       <h2>Clone 下来，跑起来，<br>就是你的控制台</h2>
       <p class="section-sub">MIT 许可，Issue / PR 模板、贡献指南、安全披露与 ADR 齐全；插件市场独立仓库可自建。</p>
       <div class="cta-actions">
-        <a class="btn btn-primary" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">⭐ Star on GitHub</a>
+        <a class="btn btn-primary" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">Star on GitHub</a>
         <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载 v0.2.x</a>
         <a class="btn btn-ghost" href="https://www.npmjs.com/package/nexuscontrol" target="_blank" rel="noopener">npm 包主页</a>
         <a class="btn btn-ghost" href="https://github.com/tyz2028/nexus-plugins" target="_blank" rel="noopener">插件市场</a>

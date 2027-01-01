@@ -83,7 +83,7 @@ async function runDoctor(): Promise<number> {
 
   process.stdout.write(`NexusControl doctor · v${version()}\n\n`);
   for (const r of results) {
-    const mark = r.ok === true ? '✔' : r.ok === 'warn' ? '!' : '✘';
+    const mark = r.ok === true ? 'OK' : r.ok === 'warn' ? 'WARN' : 'FAIL';
     process.stdout.write(`  [${mark}] ${r.name}: ${r.detail}\n`);
   }
   const failed = results.some((r) => r.ok === false);

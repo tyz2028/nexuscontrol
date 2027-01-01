@@ -24,6 +24,10 @@ contents:
     dst: /usr/lib/nexuscontrol/package.json
   - src: release-linux/bin
     dst: /usr/lib/nexuscontrol/bin
+  - src: packaging/linux/nexuscontrol.png
+    dst: /usr/share/icons/hicolor/256x256/apps/nexuscontrol.png
+  - src: packaging/linux/nexuscontrol.png
+    dst: /usr/share/pixmaps/nexuscontrol.png
   - src: packaging/bin/nexuscontrol
     dst: /usr/bin/nexuscontrol
     file_info:

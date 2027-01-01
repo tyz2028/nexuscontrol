@@ -42,3 +42,7 @@ npm run build          # tsc + 复制前端与插件宿主
 ## 安全
 
 漏洞请通过 GitHub Security Advisory 私密报告，切勿公开提交 Issue 或 PR。详见 [SECURITY.md](SECURITY.md)。
+
+## 表达规范：禁用 emoji
+
+界面文案、文档、CLI 输出与 Release Notes 中不使用 emoji 或装饰性符号（如 ✅、🚀、⭐、✔/✘）；状态用中文文字（`已完成`、`部分完成`）或 `[OK]` / `[WARN]` / `[FAIL]` 表达，图标使用内联 SVG 或 `src/web/icons/` 中的图片资源。
