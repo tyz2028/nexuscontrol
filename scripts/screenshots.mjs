@@ -19,7 +19,7 @@ fs.writeFileSync(path.join(DATA, 'plugin-dev', 'demo', 'index.js'), 'module.expo
 
 const server = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
   cwd: process.cwd(),
-  env: { ...process.env, NEXUS_DATA_DIR: DATA, NEXUS_PORT: String(PORT), NEXUS_LOG_SILENT: '1', NEXUS_RATE_AUTH_PER_MIN: '10000', NEXUS_RATE_PUBLIC_PER_MIN: '10000' },
+  env: { ...process.env, NEXUS_DEFAULT_CREDENTIALS: '0', NEXUS_BIND: '127.0.0.1', NEXUS_DATA_DIR: DATA, NEXUS_PORT: String(PORT), NEXUS_LOG_SILENT: '1', NEXUS_RATE_AUTH_PER_MIN: '10000', NEXUS_RATE_PUBLIC_PER_MIN: '10000' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 server.stderr.on('data', (d) => process.stderr.write(d));
@@ -89,6 +89,13 @@ async function main() {
   await page.click('.nav [data-view="models"]');
   await page.waitForSelector('form[data-form="provider"]');
   await shot('04-models.png');
+  await page.click('.nav [data-view="cloud"]');
+  await page.waitForSelector('form[data-form="octo-email-send"], [data-action="octo-device-start"]');
+  await sleep(400);
+  await shot('16-cloud.png');
+  await page.click('.nav [data-view="pool"]');
+  await sleep(800);
+  await shot('17-pool.png');
   await page.click('.nav [data-view="checkins"]');
   await sleep(600);
   await shot('05-checkins.png');

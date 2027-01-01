@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B1220">
+    android:background="#F4F7FB">
 
     <WebView
         android:id="@+id/webview"
@@ -10,59 +10,178 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <LinearLayout
-        android:id="@+id/setup_panel"
+    <ScrollView
+        android:id="@+id/setup_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="28dp"
-        android:background="#0B1220">
+        android:fillViewport="true">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="NexusControl"
-            android:textColor="#F8FAFC"
-            android:textSize="28sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="连接你的自托管控制台"
-            android:textColor="#94A3B8"
-            android:textSize="14sp" />
-
-        <EditText
-            android:id="@+id/url_input"
+        <LinearLayout
+            android:id="@+id/setup_panel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:hint="https://nexus.example.com 或 http://192.168.1.10:8080"
-            android:inputType="textUri"
-            android:autofillHints="url"
-            android:singleLine="true"
-            android:textColor="#E2E8F0"
-            android:textColorHint="#64748B"
-            android:backgroundTint="#38BDF8" />
+            android:orientation="vertical"
+            android:padding="22dp">
 
-        <Button
-            android:id="@+id/connect_btn"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="连接控制台"
-            android:backgroundTint="#3B82F6"
-            android:textColor="#FFFFFF" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="NexusControl"
+                android:textColor="#0F172A"
+                android:textSize="28sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="提示：公网访问推荐在控制台「基础设施 → cloudflared 免登录隧道」开启 HTTPS 地址；首次连接需在浏览器完成主密码初始化。Android 客户端只是控制台的移动端外壳，不缓存任何密钥。"
-            android:textColor="#64748B"
-            android:textSize="12sp" />
-    </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="手机端内置服务端本地运行，也可连接远端或局域网主机"
+                android:textColor="#475569"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/mode_local_btn"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="本地运行"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#2679D8" />
+
+                <Button
+                    android:id="@+id/mode_remote_btn"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="连接远端"
+                    android:textColor="#334155"
+                    android:backgroundTint="#E2E8F0" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/local_pane"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/local_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:padding="14dp"
+                    android:background="#FFFFFF"
+                    android:text="内置运行时未启动"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="服务端口"
+                    android:textColor="#334155"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/local_port_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="8080"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:text="8080"
+                    android:textColor="#0F172A"
+                    android:backgroundTint="#2679D8" />
+
+                <Switch
+                    android:id="@+id/lan_switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="允许局域网其他设备访问（0.0.0.0）"
+                    android:textColor="#334155"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/local_start_btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="启动本地服务并进入控制台"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#2679D8" />
+
+                <Button
+                    android:id="@+id/local_enter_btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="进入已在运行的本地控制台"
+                    android:textColor="#1E40AF"
+                    android:backgroundTint="#DBEAFE" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/remote_pane"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="服务端地址（域名或 IP:端口）"
+                    android:textColor="#334155"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/url_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="http://192.168.1.10:8080 或 https://nexus.example.com"
+                    android:inputType="textUri"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:backgroundTint="#2679D8" />
+
+                <Button
+                    android:id="@+id/connect_btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="连接服务器（用用户名和密码登录）"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#2679D8" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/perm_btn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="后台保活设置（通知权限 / 忽略电池优化）"
+                android:textColor="#334155"
+                android:backgroundTint="#E2E8F0" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="默认初始账号 root，密码 123456，首次登录后请在「设置」中修改。菜单内可停止本地服务或查看运行日志。内置运行环境基于 Node.js，数据保存在本应用私有目录。"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </ScrollView>
 </FrameLayout>

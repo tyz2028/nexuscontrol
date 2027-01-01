@@ -21,13 +21,18 @@ const S = {
   timer: null,
   formMsg: {},
   appearanceTheme: null,
+  clientMode: false,
+  clientTarget: '',
+  sidebarCollapsed: (() => { try { return localStorage.getItem('nc_sidebar_collapsed') === '1'; } catch { return false; } })(),
+  defaultCredentials: false,
+  username: 'root',
 };
 
 const I18N = {
   zh: {
     'nav.overview': '总览', 'nav.tasks': '任务与 Agent', 'nav.models': '模型与协议', 'nav.checkins': '福利聚合',
     'nav.monitor': '监控与定时', 'nav.appearance': '外观中心', 'nav.settings': '设置与安全',
-    'nav.plugins': '插件与技能', 'nav.infra': '基础设施', 'nav.ops': '运维与诊断',
+    'nav.plugins': '插件与技能', 'nav.infra': '基础设施', 'nav.ops': '运维与诊断', 'nav.cloud': '云主机', 'nav.pool': '额度池',
     'login.title': '登录', 'login.password': '主密码', 'login.button': '解锁控制台', 'login.recover': '忘记主密码？使用恢复密钥',
     'common.logout': '退出', 'common.save': '保存', 'common.cancel': '取消', 'common.refresh': '刷新',
     'mood.idle': '空闲', 'mood.working': '执行中', 'mood.thinking': '等待审批', 'mood.error': '异常', 'mood.success': '任务完成',
@@ -35,7 +40,7 @@ const I18N = {
   en: {
     'nav.overview': 'Overview', 'nav.tasks': 'Tasks & Agents', 'nav.models': 'Models & Protocols', 'nav.checkins': 'Check-ins',
     'nav.monitor': 'Monitor & Jobs', 'nav.appearance': 'Appearance', 'nav.settings': 'Settings & Security',
-    'nav.plugins': 'Plugins & Skills', 'nav.infra': 'Infrastructure', 'nav.ops': 'Ops & Diagnostics',
+    'nav.plugins': 'Plugins & Skills', 'nav.infra': 'Infrastructure', 'nav.ops': 'Ops & Diagnostics', 'nav.cloud': 'Cloud Hosts', 'nav.pool': 'Quota Pool',
     'login.title': 'Sign in', 'login.password': 'Master password', 'login.button': 'Unlock console', 'login.recover': 'Forgot password? Use recovery key',
     'common.logout': 'Log out', 'common.save': 'Save', 'common.cancel': 'Cancel', 'common.refresh': 'Refresh',
     'mood.idle': 'Idle', 'mood.working': 'Working', 'mood.thinking': 'Awaiting approval', 'mood.error': 'Error', 'mood.success': 'Done',
@@ -54,8 +59,10 @@ const ICONS = {
   plugins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4a2 2 0 114 0v2h3a2 2 0 012 2v3h-2a2 2 0 100 4h2v3a2 2 0 01-2 2h-3v-2a2 2 0 10-4 0v2H7a2 2 0 01-2-2v-3h2a2 2 0 100-4H5V8a2 2 0 012-2h3V4z"/></svg>',
   infra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>',
   ops: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9L12 3z"/><path d="M12 8v5"/><circle cx="12" cy="16" r=".8" fill="currentColor"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7.8 8.5 4.8 4.8 0 0 0 7 18z"/><path d="M9 15l-2 2 2 2M15 15l2 2-2 2" stroke-linecap="round"/></svg>',
+  pool: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>',
 };
-const NAV = ['overview', 'tasks', 'models', 'checkins', 'plugins', 'infra', 'ops', 'monitor', 'appearance', 'settings'];
+const NAV = ['overview', 'tasks', 'models', 'cloud', 'pool', 'checkins', 'plugins', 'infra', 'ops', 'monitor', 'appearance', 'settings'];
 
 /* ---------------- 基础工具 ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -208,9 +215,17 @@ function connectTerminal() {
 /* ---------------- 启动 ---------------- */
 async function boot() {
   try {
+    const ccfg = await api('/__client/config', { auth: false }).catch(() => null);
+    if (ccfg && ccfg.clientMode) { S.clientMode = true; S.clientTarget = ccfg.target || ''; }
     await loadPublic();
-    S.status = await api('/api/auth/status', { auth: false });
-    if (!S.status.initialized) {
+    try {
+      S.status = await api('/api/auth/status', { auth: false });
+    } catch {
+      S.status = { initialized: true, needsSetup: false, defaultCredentials: false, username: 'root' };
+    }
+    S.defaultCredentials = Boolean(S.status.defaultCredentials);
+    S.username = S.status.username || 'root';
+    if (!S.clientMode && !S.status.initialized) {
       S.gate = 'mode';
     } else {
       try {
@@ -296,14 +311,28 @@ function renderGate() {
     </div></div>`;
   }
 
+  const userInput = `<label class="field">用户名<input name="username" value="${esc(S.username || 'root')}" autocomplete="username" required/></label>`;
+  const passInput = `<label class="field" style="margin-top:10px">密码<input name="password" type="password" autocomplete="current-password" placeholder="${S.defaultCredentials ? '默认初始密码 123456' : ''}" required/></label>`;
+  if (S.clientMode) {
+    return `<div class="gate"><div class="card gate-card">${brand}
+    <h2>登录服务端</h2>
+    <p class="muted small">轻客户端模式：填入服务端地址、用户名与密码即可连接其他机器；默认账号 root / 密码 123456。</p>
+    <form data-form="login">
+      <label class="field">服务器地址<input name="serverUrl" value="${esc(S.clientTarget || '')}" placeholder="http://192.168.1.10:8080" required/></label>
+      <div style="margin-top:10px">${userInput}${passInput}</div>
+      <button class="grow" style="margin-top:14px;width:100%">连接并登录</button>
+    </form>
+    <p class="muted small" style="margin-top:12px">默认初始凭据：root / 123456（登录后可在设置中修改）</p>
+  </div></div>`;
+  }
   return `<div class="gate"><div class="card gate-card">${brand}
     <h2>${t('login.title')}</h2>
     <form data-form="login">
-      <label class="field">${t('login.password')}<input name="password" type="password" autocomplete="current-password" required autofocus/></label>
+      ${userInput}${passInput}
       <button class="grow" style="margin-top:12px;width:100%">${t('login.button')}</button>
     </form>
     <div class="row between" style="margin-top:12px"><button class="ghost small" data-action="gate-recover">${t('login.recover')}</button></div>
-    <p class="muted small" style="margin-top:14px">${esc(p?.footerText ?? '')} · 无默认凭据</p>
+    <p class="muted small" style="margin-top:14px">${S.defaultCredentials ? '初始默认凭据：用户名 root，密码 123456，登录后可修改' : esc(p?.footerText ?? '')}</p>
   </div></div>`;
 }
 
@@ -311,9 +340,9 @@ function renderGate() {
 function shellHTML() {
   const unread = S.notifUnread ? ` <span class="pill accent">${S.notifUnread}</span>` : '';
   const p = S.pub;
-  return `<div class="shell">
+  return `<div class="shell ${S.sidebarCollapsed ? 'sidebar-collapsed' : ''}">
     <aside class="sidebar">
-      <div class="brand"><img class="brand-logo" src="/icons/logo.png" alt=""/>${esc(p?.sidebarName ?? 'NexusControl')}</div>
+      <div class="brand"><img class="brand-logo" src="/icons/logo.png" alt=""/>${esc(p?.sidebarName ?? 'NexusControl')}<button class="collapse-btn icon-btn" data-action="toggle-sidebar" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 6l-6 6 6 6"/></svg></button></div>
       <nav class="nav">${NAV.map((v) => `<button class="nav-item ${S.view === v ? 'active' : ''}" data-action="nav" data-view="${v}">${ICONS[v]}<span>${esc(t(`nav.${v}`))}</span></button>`).join('')}</nav>
       <div class="sidebar-foot">
         <img id="mascot-side" src="/api/ui/mascot/${encodeURIComponent(p?.mascot.id ?? 'nova')}/sprite/${S.mood}" alt=""/>
@@ -322,6 +351,7 @@ function shellHTML() {
     </aside>
     <main class="main">
       <header class="topbar">
+        <button class="icon-btn sidebar-toggle-top" data-action="toggle-sidebar" title="收起或展开侧栏" aria-label="收起或展开侧栏"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <h1>${esc(t(`nav.${S.view}`))}</h1>
         <span class="pill" id="sse-pill"><span class="dot" id="sse-dot"></span>实时</span>
         <img class="user-avatar" src="/icons/avatar.png" alt="头像" title="NexusControl" />
@@ -329,7 +359,7 @@ function shellHTML() {
         <button class="icon-btn" data-action="go-notifications">通知${unread}</button>
         <button class="icon-btn" data-action="logout">${t('common.logout')}</button>
       </header>
-      <section class="content">${viewHTML()}</section>
+      <section class="content">${S.defaultCredentials ? `<div class="banner-warn"><span>当前正在使用默认初始密码（123456），其他机器可访问本服务，请尽快修改密码。</span><button class="small" data-action="go-change-password">立即修改密码</button></div>` : ''}${viewHTML()}</section>
     </main>
     <nav class="tabbar">${NAV.map((v) => `<button class="tab-item ${S.view === v ? 'active' : ''}" data-action="nav" data-view="${v}">${ICONS[v]}<span>${esc(t(`nav.${v}`))}</span></button>`).join('')}</nav>
   </div>`;
@@ -340,6 +370,8 @@ function viewHTML() {
     case 'overview': return viewOverview();
     case 'tasks': return viewTasks();
     case 'models': return viewModels();
+    case 'cloud': return viewCloud();
+    case 'pool': return viewPool();
     case 'checkins': return viewCheckins();
     case 'plugins': return viewPlugins();
     case 'infra': return viewInfra();
@@ -462,6 +494,7 @@ function viewModels() {
   const tr = S.translateResult;
   const modelOptions = providers.flatMap((p) => JSON.parse(p.models || '[]').map((m) => ({ value: `${p.id}|${m}`, label: `${p.label || p.name} · ${m}` })));
   return `
+    ${providerPresetCardHtml()}
     <div class="card">
       <h2>模型选择（供应商 · 模型）</h2>
       <div class="row">
@@ -475,7 +508,7 @@ function viewModels() {
     </div>
     <div class="card">
       <h2>模型供应商（图形化绑定自有账号 · 凭证 AES-256-GCM 加密）</h2>
-      <div class="table-wrap"><table><thead><tr><th>名称</th><th>协议</th><th>Base URL</th><th>模型</th><th>状态</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>名称</th><th>协议</th><th>Base URL</th><th>模型</th><th>状态</th><th>操作</th></tr></thead><tbody>
         ${providers.length ? providers.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.label ?? '')}</div></td><td>${pill(p.protocol, 'accent')}</td><td class="mono small">${esc(p.base_url)}</td><td class="small">${esc(JSON.parse(p.models || '[]').join(', ') || '—')}</td><td>${p.enabled ? pill('启用', 'ok') : pill('停用', '')}</td></tr>`).join('') : `<tr><td colspan="5" class="muted">尚未添加供应商</td></tr>`}
       </tbody></table></div>
       <form data-form="provider" class="col" style="margin-top:14px">
@@ -487,6 +520,8 @@ function viewModels() {
       </form>
       <p class="muted small" style="margin-top:8px">协议翻译网关：Claude Code 走 OpenAI 模型、Codex 走 DeepSeek 时由服务端统一转换请求/响应格式（openai / anthropic / ollama）。</p>
     </div>
+
+    ${gatewayExternalCardHtml()}
 
     <div class="card">
       <h2>模型路由表（按任务类型 / Agent 角色 / 默认优先级）</h2>
@@ -644,6 +679,7 @@ function viewAppearance() {
         <button style="align-self:flex-end">应用吉祥物</button>
       </form>
       <div class="row" style="margin-top:12px"><input type="file" id="mascot-file" accept="application/json" class="grow"/><button class="ghost small" data-action="mascot-upload">上传自定义吉祥物包（JSON）</button></div>
+      ${customMascotSectionHtml()}
       <span class="muted small">包格式：{manifest:{id,name}, sprites:{idle,working,thinking,error,success:{type:'svg'|'image',data}}}；服务端校验 manifest、SVG 净化、图片魔数与大小，失败拒绝加载并回退默认。</span>
     </div>`;
 }
@@ -669,8 +705,9 @@ function viewSettings() {
     <div class="card">
       <h2>主密码与 re-key（Argon2id · memory=64MiB · time=3 · parallelism=4）</h2>
       <p class="muted small" style="margin-top:-6px">改密会生成新的数据密钥并重新加密全部已存凭证，旧密文失效。目标耗时 &lt; 5s。</p>
-      <form data-form="change-pw" class="row">
-        <label class="field grow">当前主密码<input name="oldPassword" type="password" autocomplete="current-password" required/></label>
+      <form data-form="change-pw" class="row" style="flex-wrap:wrap">
+        <label class="field grow">新用户名（可选）<input name="newUsername" placeholder="默认 root，可自定义" autocomplete="username"/></label>
+        <label class="field grow">当前主密码<input name="oldPassword" type="password" autocomplete="current-password" value="${S.defaultCredentials ? '123456' : ''}" required/></label>
         <label class="field grow">新主密码<input name="newPassword" type="password" autocomplete="new-password" minlength="10" required/></label>
         <button style="align-self:flex-end">修改并重新加密</button>
       </form>
@@ -1087,6 +1124,8 @@ async function refreshCurrent(silent = false) {
     } else if (v === 'models') {
       const [providers, prompts, permissions] = await Promise.all([api('/api/providers'), api('/api/prompts'), api('/api/permissions')]);
       S.data.providers = providers; S.data.prompts = prompts; S.data.permissions = permissions;
+      const [presets, gatewayKeys] = await Promise.all([api('/api/providers/presets').catch(() => ({ presets: [] })), api('/api/gateway-keys').catch(() => ({ keys: [] }))]);
+      S.data.presets = presets.presets; S.data.gatewayKeys = gatewayKeys;
     } else if (v === 'checkins') {
       S.data.checkins = await api('/api/checkins');
     } else if (v === 'plugins') {
@@ -1094,6 +1133,16 @@ async function refreshCurrent(silent = false) {
         api('/api/plugins'), api('/api/plugins/approvals'), api('/api/skills'), api('/api/plugins/registry').catch((e) => ({ plugins: [], verified: false, error: e.message })),
       ]);
       S.data.plugins = plugins; S.data.approvals = approvals; S.data.skills = skills; S.data.registry = registry;
+    } else if (v === 'cloud') {
+      S.data.octo = await api('/api/octopus/status');
+      if (S.data.octo.connected) {
+        const [cloud, billing] = await Promise.all([api('/api/octopus/cloud').catch((e) => ({ machines: [], plans: [], error: e.message })), api('/api/octopus/billing').catch((e) => ({ error: e.message }))]);
+        S.data.octoCloud = cloud; S.data.octoBilling = billing;
+      } else {
+        S.data.octoCloud = null; S.data.octoBilling = null;
+      }
+    } else if (v === 'pool') {
+      S.data.pool = await api('/api/quota-pool');
     } else if (v === 'infra') {
       const [tunnel, ssh, nodes, connectors] = await Promise.all([api('/api/tunnel/status'), api('/api/ssh/hosts'), api('/api/nodes'), api('/api/connectors')]);
       S.data.tunnel = tunnel; S.data.ssh = ssh; S.data.nodes = nodes; S.data.connectors = connectors;
@@ -1571,7 +1620,7 @@ document.addEventListener('click', async (ev) => {
         toast(opt && opt.value ? `当前选择：${opt.textContent}` : '请先在下方添加供应商并选择模型', opt && opt.value ? 'ok' : 'warn');
         break;
       }
-      default: break;
+      default: await handleExtraAction(action, btn); break;
     }
   };
   try {
@@ -1608,13 +1657,19 @@ document.addEventListener('submit', async (ev) => {
         break;
       }
       case 'login': {
-        await api('/api/auth/login', { method: 'POST', body: { password: data.password }, auth: false });
+        if (S.clientMode && data.serverUrl !== undefined) {
+          await api('/__client/config', { method: 'POST', body: { target: data.serverUrl }, auth: false });
+          S.clientTarget = data.serverUrl;
+        }
+        const res = await api('/api/auth/login', { method: 'POST', body: { username: data.username || undefined, password: data.password }, auth: false });
+        S.defaultCredentials = Boolean(res.defaultCredentials);
+        S.username = res.username || data.username || 'root';
         S.gate = null;
         S.notifUnread = 0;
         await loadPublic();
         connectSSE();
         await go(initialView());
-        toast('登录成功', 'ok');
+        toast(S.defaultCredentials ? '已登录默认账号，建议尽快修改密码' : '登录成功', S.defaultCredentials ? 'warn' : 'ok');
         break;
       }
       case 'recover': {
@@ -1692,7 +1747,8 @@ document.addEventListener('submit', async (ev) => {
         break;
       }
       case 'change-pw': {
-        const res = await api('/api/auth/change-password', { method: 'POST', body: { oldPassword: data.oldPassword, newPassword: data.newPassword } });
+        const res = await api('/api/auth/change-password', { method: 'POST', body: { oldPassword: data.oldPassword, newPassword: data.newPassword, newUsername: data.newUsername || undefined } });
+        S.defaultCredentials = false;
         toast(`主密码已更新：耗时 ${Math.round(res.durationMs)}ms，重新加密 ${res.reencrypted} 条凭证。新恢复密钥：${res.newRecoveryCode}`, 'ok', 15000);
         form.reset();
         await refreshCurrent(false);
@@ -1805,7 +1861,7 @@ document.addEventListener('submit', async (ev) => {
         await refreshCurrent(false);
         break;
       }
-      default: break;
+      default: await handleExtraForm(kind, data, form); break;
     }
   } catch (err) {
     if (!(kind === 'restore')) toast(err.message || '操作失败', 'err', 5000);

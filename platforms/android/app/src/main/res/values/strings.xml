@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NexusControl</string>
+    <string name="runtime_channel_name">NexusControl 本地运行时</string>
+    <string name="runtime_running">本地服务端运行中</string>
 </resources>

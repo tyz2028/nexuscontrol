@@ -136,6 +136,11 @@ export interface ChatResult {
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
 export class ModelGateway {
+  private tokenResolver?: (provider: ProviderRow) => Promise<string | undefined>;
+
+  setTokenResolver(fn: (provider: ProviderRow) => Promise<string | undefined>): void {
+    this.tokenResolver = fn;
+  }
   private fetchImpl: FetchLike;
 
   constructor(
@@ -194,6 +199,62 @@ export class ModelGateway {
     });
   }
 
+  async providerApiKey(provider: ProviderRow, dek: Buffer): Promise<string | undefined> {
+    let key: string | undefined;
+    if (provider.api_key_credential_id) key = await this.keys.readCredential(dek, provider.api_key_credential_id);
+    if (this.tokenResolver) {
+      const dyn = await this.tokenResolver(provider).catch(() => undefined);
+      if (dyn) key = dyn;
+    }
+    return key;
+  }
+
+  /** 从上游拉取可用模型列表并（默认）回写到该供应商 */
+  async fetchModels(providerId: string, dek: Buffer): Promise<{ models: string[]; updated: boolean }> {
+    const provider = this.getProvider(providerId);
+    if (!provider) throw new GatewayError('NOT_FOUND', '供应商不存在');
+    const apiKey = await this.providerApiKey(provider, dek);
+    const base = provider.base_url.replace(/\/+$/, '');
+    let url = `${base}/models`;
+    const headers: Record<string, string> = {};
+    if (provider.protocol === 'anthropic') {
+      url = `${base}/v1/models`;
+      headers['x-api-key'] = apiKey ?? '';
+      headers['anthropic-version'] = '2023-06-01';
+    } else if (provider.protocol === 'ollama') {
+      url = base.endsWith('/api') ? `${base}/tags` : `${base}/api/tags`;
+    } else if (apiKey) {
+      headers.authorization = `Bearer ${apiKey}`;
+    }
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(12_000) });
+    if (!res.ok) throw new GatewayError('UPSTREAM', `拉取模型失败 HTTP ${res.status}`);
+    const json: any = await res.json();
+    const rawList: any[] = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
+    const models = rawList.map((m) => String(m.id ?? m.name ?? m)).filter(Boolean);
+    if (!models.length) throw new GatewayError('UPSTREAM', '上游返回空模型列表');
+    await this.db.write((d) => {
+      d.prepare('UPDATE providers SET models = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(models), nowIso(), provider.id);
+    });
+    return { models, updated: true };
+  }
+
+  async updateProviderMeta(providerId: string, patch: { label?: string; models?: string[]; enabled?: boolean }): Promise<ProviderRow> {
+    const cur = this.getProvider(providerId);
+    if (!cur) throw new GatewayError('NOT_FOUND', '供应商不存在');
+    await this.db.write((d) => {
+      d
+        .prepare('UPDATE providers SET label = ?, models = ?, enabled = ?, updated_at = ? WHERE id = ?')
+        .run(
+          patch.label ?? cur.label,
+          patch.models ? JSON.stringify(patch.models) : cur.models,
+          patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : cur.enabled,
+          nowIso(),
+          providerId,
+        );
+    });
+    return this.getProvider(providerId)!;
+  }
+
   listRoutes(): ModelRoute[] {
     return this.db.read((d) => d.prepare('SELECT * FROM model_routes ORDER BY priority, created_at').all() as ModelRoute[]);
   }
@@ -224,6 +285,7 @@ export class ModelGateway {
       thinkingBudget?: number;
       project?: string;
       taskId?: string;
+      maxTokens?: number;
       routeCtx?: { taskType?: string; role?: string };
     },
     dek: Buffer,
@@ -249,10 +311,15 @@ export class ModelGateway {
     if (provider.api_key_credential_id) {
       apiKey = await this.keys.readCredential(dek, provider.api_key_credential_id);
     }
+    if (this.tokenResolver) {
+      const dynamicKey = await this.tokenResolver(provider).catch(() => undefined);
+      if (dynamicKey) apiKey = dynamicKey;
+    }
     const built = buildProviderRequest(provider.protocol, provider.base_url, apiKey, chosenModel, req.messages, {
       thinkingDepth: req.thinkingDepth,
       thinkingMode: req.thinkingMode,
       thinkingBudget: req.thinkingBudget,
+      maxTokens: req.maxTokens,
     });
 
     let res: Response;

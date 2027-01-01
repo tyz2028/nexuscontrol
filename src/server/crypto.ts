@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
-import { hashRaw } from '@node-rs/argon2';
+import { createRequire } from 'node:module';
+
+const req = createRequire(import.meta.url);
+let argon2HashRaw: ((pw: string, opts: Record<string, unknown>) => Promise<Uint8Array>) | null | undefined;
 
 /** ADR-001: Argon2id, memory=64MiB, time=3, parallelism=4 */
 export const KDF_PARAMS = {
@@ -25,8 +28,19 @@ const b64 = (b: Buffer) => b.toString('base64');
 const unb64 = (s: string) => Buffer.from(s, 'base64');
 
 export async function deriveKek(password: string, salt: Buffer): Promise<Buffer> {
-  const out = await hashRaw(password, { ...KDF_PARAMS, salt });
-  return Buffer.from(out);
+  if (argon2HashRaw === undefined) {
+    try {
+      argon2HashRaw = req('@node-rs/argon2').hashRaw;
+    } catch {
+      argon2HashRaw = null;
+    }
+  }
+  if (argon2HashRaw) {
+    const out = await argon2HashRaw(password, { ...KDF_PARAMS, salt });
+    return Buffer.from(out);
+  }
+  // 无原生 argon2 运行时（如内置 Node 虚拟机环境）回退 scrypt，同一数据目录内确定一致
+  return crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 }
 
 export function randomBytes(n: number): Buffer {

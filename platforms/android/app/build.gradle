@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersionName = project.findProperty('nexusVersion') ?: '0.2.0'
+def appVersionName = project.findProperty('nexusVersion') ?: '0.3.0'
 def appVersionCode = project.findProperty('nexusVersionCode') ?: '1'
 
 android {
@@ -15,6 +15,15 @@ android {
         targetSdk 34
         versionCode Integer.parseInt(appVersionCode.toString())
         versionName appVersionName.toString()
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    // 必须为 legacy 打包 + extractNativeLibs=true：系统才会把 libnexusnode.so 等解压到 nativeLibraryDir，
+    // 这样 Android 10+ 才允许通过 execve 执行内置 Node 运行时。
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {
@@ -37,4 +46,14 @@ android {
         abortOnError false
         checkReleaseBuilds false
     }
+}
+
+tasks.register('prepareBundledRuntime', Exec) {
+    description = '下载并生成内置 Node 运行时与纯 JS 服务端载荷'
+    commandLine 'node', new File(projectDir, '../scripts/prepare-runtime.mjs').absolutePath
+    onlyIf { System.getenv('NEXUS_SKIP_RUNTIME_PREP') != '1' }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn('prepareBundledRuntime')
 }

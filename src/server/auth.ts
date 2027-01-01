@@ -1,7 +1,7 @@
 import { Db } from './db.js';
 import { AppConfig } from './config.js';
 import { KeyManager } from './keys.js';
-import { randomToken, sha256Base64Url } from './crypto.js';
+import { randomToken, sha256Base64Url, CryptoError } from './crypto.js';
 import { nowIso, uuid } from './util.js';
 import { HttpError } from './http.js';
 
@@ -33,11 +33,24 @@ export class AuthService {
     return { recoveryCode: res.recoveryCode };
   }
 
-  /** 环境变量 NEXUS_ADMIN_PASSWORD 仅用于非交互初始化，跳过向导并记审计 */
-  async ensureBootstrap(): Promise<{ created: boolean; recoveryCode?: string }> {
-    if (this.isInitialized() || !this.cfg.adminPassword) return { created: false };
-    const res = await this.keys.initialize(this.cfg.adminPassword);
-    return { created: true, recoveryCode: res.recoveryCode };
+  /** 初始化引导：优先 NEXUS_ADMIN_PASSWORD，否则默认 root/123456（可配置关闭） */
+  async ensureBootstrap(): Promise<{ created: boolean; recoveryCode?: string; source?: 'env' | 'default' }> {
+    if (this.isInitialized()) return { created: false };
+    if (this.cfg.adminPassword) {
+      const res = await this.keys.initialize(this.cfg.adminPassword, this.cfg.adminUser || 'root');
+      await this.db.set('default_credentials', '0');
+      return { created: true, recoveryCode: res.recoveryCode, source: 'env' };
+    }
+    if (this.cfg.defaultCredentials !== false) {
+      const res = await this.keys.initialize('123456', 'root', true);
+      await this.db.set('default_credentials', '1');
+      return { created: true, recoveryCode: res.recoveryCode, source: 'default' };
+    }
+    return { created: false };
+  }
+
+  isDefaultCredentials(): boolean {
+    return this.db.get('default_credentials') === '1';
   }
 
   private ttlMs(): number {
@@ -57,7 +70,11 @@ export class AuthService {
     return { token, expiresAt, sessionId };
   }
 
-  async login(password: string, label = 'web'): Promise<{ token: string; expiresAt: string; userId: number }> {
+  async login(password: string, label = 'web', username?: string): Promise<{ token: string; expiresAt: string; userId: number }> {
+    if (username) {
+      const u = this.keys.getUser();
+      if (!u || u.username !== username) throw new CryptoError('BAD_PASSWORD', '用户名或密码错误');
+    }
     const { userId } = await this.keys.unlock(password); // 密码错误抛 CryptoError
     const s = await this.createSession(userId, label);
     return { token: s.token, expiresAt: s.expiresAt, userId };
@@ -166,10 +183,14 @@ export class AuthService {
   // ---------------- 主密码修改 / 恢复（阶段 1.5） ----------------
 
   async changePassword(oldPassword: string, newPassword: string): Promise<{ durationMs: number; reencrypted: number; recoveryCode: string; keyVersion: number }> {
-    return this.keys.changePassword(oldPassword, newPassword);
+    const res = await this.keys.changePassword(oldPassword, newPassword);
+    await this.db.set('default_credentials', '0');
+    return res;
   }
 
   async recover(recoveryCode: string, newPassword: string): Promise<{ durationMs: number; reencrypted: number; recoveryCode: string; keyVersion: number }> {
-    return this.keys.recover(recoveryCode, newPassword);
+    const res = await this.keys.recover(recoveryCode, newPassword);
+    await this.db.set('default_credentials', '0');
+    return res;
   }
 }

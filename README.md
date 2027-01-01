@@ -10,40 +10,56 @@
 
 自托管 Agent 控制台——**控制层，不是渲染层**。把 Agent 基础设施（模型路由、多 Agent 编排、权限矩阵、凭证与密钥、通知、监控、定时任务、插件运行时、内网穿透、远程节点、Web 终端、外观与吉祥物）搬进一个可自托管的 Web 控制台，终端 Agent 保持原生能力。
 
-> 状态：v0.2.0。单元/集成测试 80 项、Playwright E2E 11 项全绿；支持 npm / Docker / deb / rpm / Linux 预构建包 / Windows 安装器与便携包 / macOS / Android APK / iOS / 鸿蒙（ArkTS 源码）/ PWA。未交付与偏差在「阶段完成度」里如实列出，不粉饰。
+> 状态：v0.3.0。单元/集成测试 88 项、Playwright E2E 15 项全绿；支持 npm（服务端 / 轻客户端）/ GHCR Docker 镜像一键拉取 / deb / rpm / Linux 预构建包 / Windows 安装器与便携包 / macOS / Android 内置运行时 APK / iOS / 鸿蒙（ArkTS 源码）/ PWA。产品介绍页已部署到 GitHub Pages：<https://tyz2028.github.io/nexuscontrol/>。
 
 ---
 
 ## 快速开始
 
+### 1. 服务端一体化部署（推荐：GHCR 内置镜像直接拉取，零配置）
+
 ```bash
-# 任何装了 Node.js 22+ 的机器（Linux / macOS / Windows）
-npm install -g nexuscontrol
-NEXUS_ADMIN_PASSWORD='你的强密码123' nexuscontrol --tunnel
-# 控制台绑定 0.0.0.0，并自动下载 cloudflared 获得一个 https://xxx.trycloudflare.com 公网地址
+# 直接拉取内置镜像并运行（镜像已包含全部依赖，无需编译、无需装 Node）
+docker pull ghcr.io/tyz2028/nexuscontrol:latest
+docker run -d --name nexuscontrol -p 8080:8080 -v nexus-data:/data ghcr.io/tyz2028/nexuscontrol:latest
+# 浏览器打开 http://服务器IP:8080 ，用户名 root 密码 123456 登录，登录后请立即改密
 ```
 
-> npm 12+ 默认拦截依赖的安装脚本，首次安装建议加上 `--allow-scripts=better-sqlite3,ssh2,cpu-features`；即使没加，`nexuscontrol` 首次启动也会自动补装 better-sqlite3 的预编译二进制。
+也可以用 npm 一键安装并启动一体化服务端（包含全部功能，默认绑定 `0.0.0.0:8080`）：
 
 ```bash
-# Linux / macOS 一键脚本（自动选择 deb / rpm / npm / 预构建 tar.gz）
-curl -fsSL https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.sh | sh -s -- --tunnel
+npm install -g nexuscontrol
+nexuscontrol                 # 等同 nexuscontrol server，默认 0.0.0.0:8080
+nexuscontrol server --port 9000 --bind 0.0.0.0   # 自定义端口与监听地址
+```
 
-# Windows PowerShell（npm 或便携 zip 包并写入 PATH）
+- **默认账号**：用户名 `root`，密码 `123456`（首次启动自动初始化）。登录后顶部有黄色安全横幅提醒改密，可在「设置与安全」同时修改用户名与强密码（不少于 10 位，含字母和数字）。也可在 `docker run` 时加 `-e NEXUS_ADMIN_PASSWORD='你的强密码123'` 预置强密码跳过默认凭据。
+- **默认凭据开关**：如需恢复「无默认凭据、首次访问强制设密码」向导，设置环境变量 `NEXUS_DEFAULT_CREDENTIALS=0`。此模式下非回环绑定必须配 `NEXUS_ADMIN_PASSWORD` 强密码，否则拒绝启动。
+- **npm 12 兼容零报错**：npm 12+ 默认拦截依赖安装脚本。即使不加 `--allow-scripts`，首次运行时也会自动补装 better-sqlite3 预编译二进制；若仍无法获取原生模块，会自动回退到 Node 内置 `node:sqlite` 与 `scrypt`，保证正常启动不报错。
+
+### 2. 轻客户端（只装壳，连接任意服务端，也可本地运行）
+
+```bash
+# 轻客户端默认监听本机 127.0.0.1:8081，不在本机建业务数据库
+nexuscontrol client --server http://192.168.1.10:8080
+# 打开 http://127.0.0.1:8081 ，登录页输入「服务器地址 + 用户名 + 密码」即可连接远端；
+# 不填 --server 时也可在登录页手动填写，或填本机内置运行时地址 http://127.0.0.1:8080。
+```
+
+### 3. 公网隧道与一键脚本
+
+```bash
+# 公网免登录隧道：绑定 0.0.0.0 并自动拉起 cloudflared，建议设置 NEXUS_ADMIN_PASSWORD 强密码
+NEXUS_ADMIN_PASSWORD='你的强密码123' nexuscontrol --tunnel
+
+# Linux / macOS 一键脚本
+curl -fsSL https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.sh | sh
+
+# Windows PowerShell
 irm https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.ps1 | iex
 ```
 
-```bash
-# Docker
-docker run -d --name nexus -p 8080:8080 \
-  -e NEXUS_ADMIN_PASSWORD='你的强密码123' \
-  -v nexus-data:/data ghcr.io/tyz2028/nexuscontrol:latest
-```
-
-首次访问进入设置向导：选择「本地使用」→ 设置主密码 → 保存**恢复密钥**（只显示一次）→ 进入总览。
-仅本机使用不要加 `--tunnel`；给公网访问反过来必须设置 `NEXUS_ADMIN_PASSWORD`（至少 10 位且含字母与数字），否则进程拒绝启动。
-
+### 全平台安装包
 ### 全平台安装包
 
 每次发布都会在 [Releases](https://github.com/tyz2028/nexuscontrol/releases/latest) 附上全平台产物与 `checksums.txt`：
@@ -57,7 +73,7 @@ docker run -d --name nexus -p 8080:8080 \
 | Windows x64 | `nexuscontrol-vX.Y.Z-windows-x64-setup.exe` | NSIS 安装器，内置 Node 运行时、开始菜单/桌面快捷方式 |
 | Windows x64 便携 | `nexuscontrol-vX.Y.Z-windows-x64.zip` | 双击 `nexuscontrol.cmd`，首次运行自动装依赖 |
 | macOS | `nexuscontrol-vX.Y.Z-macos-universal.tar.gz` | 需本机 Node 22+，附 LaunchAgent 模板 |
-| Android 7.0+ | `nexuscontrol-vX.Y.Z-android.apk` | 原生 WebView 客户端，debug 签名可直接侧载，填服务器地址即可 |
+| Android 7.0+ | `nexuscontrol-vX.Y.Z-android.apk`（约 64MB） | 内置 Node.js 运行时与完整服务端，手机可直接「本地运行」当服务器，也可切换「连接远端」填地址登录 |
 | iOS 16+ | `nexuscontrol-vX.Y.Z-ios-unsigned.ipa` | 未签名包需自签；更简单的做法是 Safari 打开控制台「添加到主屏幕」走 PWA |
 | HarmonyOS | `nexuscontrol-vX.Y.Z-harmony-source.zip` | ArkTS 工程源码，DevEco Studio 打开签名构建 HAP |
 | 浏览器 / 桌面 | PWA | 控制台自带 manifest + Service Worker，可离线打开壳并安装为应用 |
@@ -71,7 +87,11 @@ docker run -d --name nexus -p 8080:8080 \
 
 | 模块 | 入口 | 说明 |
 | --- | --- | --- |
-| 首次启动与模式 | 登录页向导 | 本地使用 / 连接服务器（健康检查 + TLS + 认证预检，失败给明确原因） |
+| 服务端 / 轻客户端分离 | CLI 子命令 `server` / `client` | 服务端一体化部署默认绑定 0.0.0.0、root/123456 引导登录后可改；轻客户端只跑静态壳与反向代理，地址+用户名+密码登录任意机器 |
+| Octopus 原生登录与云主机 | 云主机 | P-256 ECDSA 设备签名原生登录章鱼终端（设备码 / 邮箱验证码 / OAuth / Token 导入），云主机列表、开关机、创建、预览链接、接入 Octopus AI 网关 |
+| 额度池 | 额度池 | 聚合 Octopus 钱包积分与本地各模型供应商用量/配额，支持手动维护总额度与单位 |
+| 多服务商预设与外部统一网关 | 模型与协议 | 16+ 服务商预设一键添加、一键拉取模型列表；生成网关密钥后 `/v1/chat/completions`（OpenAI 兼容）与 `/v1/messages`（Anthropic 兼容）可在任意机器、任意工具调用 |
+| 自定义吉祥物与亮白 UI | 外观中心 / 全局 | 上传自定义图片作吉祥物（魔数与大小校验），左侧导航可收起/展开，默认清亮白主题 |
 | 密钥管理 | 设置与安全 | Argon2id(64MiB,t=3,p=4) → KEK → 包裹随机 DEK；改密全量重加密；恢复密钥重置 |
 | 状态机 | 任务与 Agent | Task / Run / Step 三层枚举，幂等键，崩溃恢复策略 rerun/skip/fail |
 | 通知 | 设置与安全 | at-least-once、退避 1m/5m/30m、超 3 次死信、可重投；渠道含站内、Webhook、Telegram、飞书 |
@@ -90,7 +110,7 @@ docker run -d --name nexus -p 8080:8080 \
 | 外观与吉祥物 | 外观中心 | CSS 变量契约主题（切换不刷新）：深空黑 / 午夜紫 / 松林绿 / 晨雾白 + **Fluent 云母** / **Mochi 软糖**（灵感来自 [FluentPy](https://github.com/XDDXMT/FluentPy) 与 [mochi-compose](https://github.com/feice11/mochi-compose)）；背景图魔数校验、五态吉祥物、自定义包校验 |
 | 移动端与 PWA | 全局 | 底部 Tab 导航、Android/iOS 原生壳、离线壳缓存、可安装到主屏幕 |
 
-界面：暗色卡片式仪表盘，桌面左侧导航 + 右侧内容区，移动端（≤820px）底部 Tab；中/英文切换。
+界面：默认清亮白主题（#F5F8FC + #2679D8），保留深空黑 / 午夜紫 / Fluent 云母 / Mochi 软糖等主题；桌面左侧导航可收起 + 右侧内容区，移动端（≤820px）底部 Tab；中/英文切换。
 
 ### 界面截图
 
@@ -99,12 +119,14 @@ docker run -d --name nexus -p 8080:8080 \
 | ![总览](docs/screenshots/03-dashboard.png) | ![插件](docs/screenshots/11-plugins.png) |
 | **基础设施（隧道 / SSH / 节点 / 连接器）** | **运维（预算 / 保留 / 备份 / 终端 / 诊断）** |
 | ![基础设施](docs/screenshots/12-infra.png) | ![运维](docs/screenshots/13-ops.png) |
+| **Octopus 云主机与原生登录** | **额度池** |
+| ![云主机](docs/screenshots/16-cloud.png) | ![额度池](docs/screenshots/17-pool.png) |
 | **移动端插件页** | **移动端运维页** |
 | ![移动端插件](docs/screenshots/14-mobile-plugins.png) | ![移动端运维](docs/screenshots/15-mobile-ops.png) |
 
 更多截图（首次向导、恢复密钥、模型、任务、监控、外观、设置、移动端总览）见 [`docs/screenshots`](docs/screenshots)。
 
-> 产品介绍页：[`site/index.html`](site/index.html)（单文件静态页，浏览器直接打开即可，也可部署到 GitHub Pages）。风格参照 WorkBuddy 介绍页的分区叙事，并融合 FluentPy / mochi-compose 的 Fluent 云母与 Mochi 软糖视觉语言。
+> 产品介绍页：已部署至 GitHub Pages **<https://tyz2028.github.io/nexuscontrol/>**（源码 [`site/index.html`](site/index.html)，由 `.github/workflows/pages.yml` 自动发布）。风格参照 WorkBuddy 介绍页的分区叙事，并融合 FluentPy / mochi-compose 的 Fluent 云母与 Mochi 软糖视觉语言。
 
 ---
 

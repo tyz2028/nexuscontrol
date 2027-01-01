@@ -14,7 +14,7 @@ sha256sum -c checksums.txt
 > npm install -g nexuscontrol --allow-scripts=better-sqlite3,ssh2,cpu-features
 > ```
 >
-> 忘记加也没关系：`nexuscontrol` 首次启动会检测原生模块并自动补跑 `prebuild-install`；若仍缺构建工具链，会给出明确修复命令。仓库自带的 `install.sh` / `install.ps1` 已自动识别 npm 12 并追加该参数。
+> 忘记加也没关系：`nexuscontrol` 首次启动会检测原生模块并自动补跑 `prebuild-install`；若仍无法加载原生绑定，会自动回退到 Node 22 内置的 `node:sqlite` 引擎继续运行，不会报错退出。仓库自带的 `install.sh` / `install.ps1` 已自动识别 npm 12 并追加该参数。
 
 ---
 
@@ -30,7 +30,7 @@ systemctl status nexuscontrol
 ```
 
 - 安装 systemd 单元 `nexuscontrol.service`（`MemoryMax=256M`）、`/usr/bin/nexuscontrol`、配置 `/etc/nexuscontrol/nexus.env`。
-- 默认监听 `127.0.0.1:8080`；需要内网/公网访问时在 `nexus.env` 设 `NEXUS_BIND=0.0.0.0`（必须同时设置强密码，否则拒绝启动），或在 `nexus.env` 加 `NEXUS_TUNNEL_AUTOSTART=1`。
+- v0.3 起默认监听 `0.0.0.0:8080` 并启用 `root` / `123456` 默认凭据引导，登录后请立即在「设置与安全」修改密码。若设 `NEXUS_DEFAULT_CREDENTIALS=0` 关闭默认凭据，则非回环绑定必须同时设置 `NEXUS_ADMIN_PASSWORD`，或在 `nexus.env` 加 `NEXUS_TUNNEL_AUTOSTART=1`。
 - 依赖 `nodejs>=22`；若发行版仓库版本过低，请改用下方的预构建 tar.gz 或 npm。
 
 ### 1.2 RHEL / Fedora / openSUSE（`.rpm`）
@@ -117,23 +117,29 @@ NEXUS_ADMIN_PASSWORD='你的强密码123' ./bin/nexuscontrol --tunnel
 
 ### 4.1 APK（`nexuscontrol-vX.Y.Z-android.apk`）
 
-- 原生 WebView 壳，不是把服务端塞进手机：安装后填写你希望连接的 NexusControl 服务器地址（`https://` 或 `http://`），使用体验与浏览器一致。
+v0.3 起 Android 包内置完整的本地服务端运行环境，不再只是一个瘦 WebView 壳（APK 体积约 64MB）：
+
+- **本地运行（内置 Node 运行时）**：APK 内打包了 Termux Node.js 运行时（`arm64-v8a` 与 `armeabi-v7a`，16KB 页对齐）以及完整服务端 JS 载荷。运行时以 `libnexusnode.so` 放入 `jniLibs` 并开启 `extractNativeLibs`，安装时由系统解压到应用 `nativeLibraryDir`（Android 10+ 允许直接 exec 的目录），通过前台服务 `LocalRuntimeService` 运行，配合 WakeLock / WifiLock 防止息屏休眠掉线。
+- **纯 JS 持久化与密钥派生**：手机端默认使用 `NEXUS_SQLITE_DRIVER=node:sqlite`（Node 内置 SQLite）与 scrypt 密钥派生回退，不依赖任何 `.node` 原生插件；模型网关、Octopus 云主机、插件、终端等全部服务端功能均可直接在手机上运行。
+- **双模式切换**：App 首页可切换「本地运行」（配置端口，默认 8080；默认仅本机 `127.0.0.1` 访问，打开「允许局域网其他设备访问」开关后绑定 `0.0.0.0` 供电脑或其他手机连接）与「连接远端」（输入服务端地址，进入登录页后输入用户名和密码）。右上角菜单可重启/停止本地服务、查看本地运行日志。
+- **默认登录凭据**：本地运行同样默认用户名 `root`、密码 `123456`，登录后请及时修改。
+- **权限适配**：`INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`（Android 13+ 动态弹窗申请）、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`（首页「后台保活设置」按钮一键引导加入电池优化白名单）。
 - CI 产出的 APK 使用 **debug 签名**，可以通过「允许安装未知来源应用」直接侧载；正式分发请用 Android Studio 打开 `platforms/android` 并配置自己的 `signingConfig` 生成 release 签名。
-- 本地构建：
+- 本地构建（Gradle `preBuild` 会自动运行 `scripts/prepare-runtime.mjs` 从 Termux 官方仓库或清华镜像下载并校验 Node 运行时与共享库，执行需本机有 Node 与 `ar`/`tar`）：
 
 ```bash
 cd platforms/android
 ./gradlew assembleRelease              # 产物 app/build/outputs/apk/release/app-release.apk
-./gradlew assembleRelease -PnexusVersion=0.2.0 -PnexusVersionCode=200
+./gradlew assembleRelease -PnexusVersion=0.3.0 -PnexusVersionCode=300
 ```
 
-  CI 中 `versionCode = major*10000 + minor*100 + patch`。
+  CI 中 `versionCode = major*10000 + minor*100 + patch`。若只想跳过运行时下载快速编译 Java 壳，可设 `NEXUS_SKIP_RUNTIME_PREP=1`。
 
 ### 4.2 其它方式
 
 - **PWA**：Chrome 打开控制台 → 菜单「添加到主屏幕 / 安装应用」，可离线打开外壳。
 - **浏览器直接访问**响应式页面（≤820px 显示底部 Tab）。
-- **Termux**：`pkg install nodejs-lts && npm install -g nexuscontrol`，在手机上直接跑服务端（需自行处理后台保活）。
+- **Termux（备选）**：`pkg install nodejs-lts && npm install -g nexuscontrol`，也可在 Termux 中直接跑服务端；普通用户推荐直接使用上方内置运行时的 APK。
 
 ---
 

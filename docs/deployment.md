@@ -15,14 +15,31 @@ curl -s http://127.0.0.1:8080/healthz
 - 资源限制：控制台 `mem_limit: 256m`；监控 Agent `mem_limit: 64m`。
 - 健康检查：`/healthz`（容器 HEALTHCHECK 应用内 GET，`deploy.sh` 轮询 30 次）。
 
-### 绑定与初始化的约束（硬性）
+### 绑定与初始化的约束（v0.3.0 起）
+
+v0.3 起默认 `NEXUS_BIND=0.0.0.0`、`NEXUS_DEFAULT_CREDENTIALS=1`（默认凭据引导开启）。
 
 | 场景 | 行为 |
 | --- | --- |
-| `NEXUS_BIND=127.0.0.1`（默认）+ 无密码 | 允许启动，首次访问进入设置向导（无默认凭据） |
-| `NEXUS_BIND=0.0.0.0` + 无 `NEXUS_ADMIN_PASSWORD` | **拒绝启动**（`main.ts` 退出码 1；`deploy.sh up` 直接报错），防止无凭据暴露公网 |
-| 任意绑定 + `NEXUS_ADMIN_PASSWORD` 非空 | 首次启动非交互初始化并写 `auth.bootstrap` 审计日志，跳过向导 |
-| 容器内运行（`NEXUS_CONTAINER=1`） | 容器内监听 `0.0.0.0`（否则端口映射无法访问），对宿主机的暴露范围由 compose `ports` 的绑定地址决定（默认 `127.0.0.1`） |
+| 默认启动（无环境变量，`bind=0.0.0.0`） | 自动以 `root` / `123456` 初始化（数据库标记 `default_credentials=1`），允许对外监听并打印安全提示，登录后顶部横幅提醒改密 |
+| 登录后修改密码（或 `NEXUS_ADMIN_PASSWORD` 初始化） | 数据库标记清为 `0`，重启不会重置密码，启动时不再打印默认密码提示 |
+| `NEXUS_DEFAULT_CREDENTIALS=0` + `bind=0.0.0.0` + 无 `NEXUS_ADMIN_PASSWORD` | **拒绝启动**（`main.ts` 退出码 1），要求显式配置强密码或改回回环绑定 |
+| `NEXUS_DEFAULT_CREDENTIALS=0` + `bind=127.0.0.1` + 无密码 | 允许启动，首次访问进入设置向导（设置强密码并展示恢复密钥） |
+| 任意绑定 + `NEXUS_ADMIN_PASSWORD` 非空（未初始化时） | 首次启动非交互初始化（默认用户名取 `NEXUS_ADMIN_USER` 或 `root`），跳过向导 |
+| 容器内运行（`NEXUS_CONTAINER=1`） | 容器内监听 `0.0.0.0`（否则端口映射无法访问），对宿主机的暴露范围由 compose `ports` 的绑定地址决定 |
+
+`NEXUS_ADMIN_PASSWORD` 只影响首次初始化；后续改密请在控制台「设置与安全」中操作（触发全量 re-key），并删除 `.env` 中的初始化密码。
+
+### GHCR 镜像直接拉取与客户端连接
+
+```bash
+docker pull ghcr.io/tyz2028/nexuscontrol:latest
+docker run -d --name nexuscontrol -p 8080:8080 -v nexus-data:/data ghcr.io/tyz2028/nexuscontrol:latest
+# 默认 http://服务器IP:8080 账号 root 密码 123456（建议加 -e NEXUS_ADMIN_PASSWORD='强密码' 或在登录后立即改密）
+
+# 在其他机器上用轻客户端接入（本地 127.0.0.1:8081，只代理不建本地业务库）
+nexuscontrol client --server http://服务器IP:8080
+```
 
 `NEXUS_ADMIN_PASSWORD` 只影响首次初始化；后续改密请在控制台「设置与安全」中操作（触发全量 re-key），并删除 `.env` 中的初始化密码。
 

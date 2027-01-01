@@ -21,9 +21,13 @@ describe('阶段 1a：骨架、模式与默认安全', () => {
     expect(h.status).toBe(200);
     expect(h.json.status).toBe('ok');
     const s = await req(ctx.base, 'GET', '/api/auth/status');
-    expect(s.json.initialized).toBe(false);
-    expect(s.json.defaultCredentials).toBe(false);
-    // 未设置密码时无法登录
+    // v0.3 起默认自动初始化 root / 123456 并标记 defaultCredentials
+    expect(s.json.initialized).toBe(true);
+    expect(s.json.defaultCredentials).toBe(true);
+    expect(s.json.username).toBe('root');
+    const rootLogin = await req(ctx.base, 'POST', '/api/auth/login', { body: { username: 'root', password: '123456' } });
+    expect(rootLogin.status).toBe(200);
+    // 未填写密码返回 400
     const login = await req(ctx.base, 'POST', '/api/auth/login', { body: { password: '' } });
     expect(login.status).toBe(400);
     const wrong = await req(ctx.base, 'POST', '/api/auth/login', { body: { password: 'admin123' } });

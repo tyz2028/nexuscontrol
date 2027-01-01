@@ -68,7 +68,7 @@ export const DEFAULT_UI_CONFIG: UiConfig = {
   sidebarName: 'NexusControl',
   footerText: 'NexusControl · 自托管控制层',
   emptyStateText: '暂无数据，先创建第一个任务吧',
-  theme: 'dark',
+  theme: 'light',
   backgroundUrl: null,
   mascot: { id: 'nova', name: 'Nova', size: 96, enabled: true },
   density: 'standard',
@@ -97,9 +97,9 @@ export const BUILTIN_THEMES: { id: string; label: string; description: string; c
   },
   {
     id: 'light',
-    label: '晨雾白',
-    description: '浅色主题（高对比）',
-    css: `html[data-theme="light"]{--bg:#f4f6fb;--surface:#ffffff;--surface-2:#eef2f9;--border:#d9e0ee;--accent:#2563eb;--accent-2:#0ea5e9;--text:#101828;--muted:#5b6b85;--ok:#059669;--warn:#b45309;--err:#dc2626;--radius:14px}`,
+    label: '清亮白',
+    description: '清亮亮白主题：干净白底、品牌蓝高亮',
+    css: `html[data-theme="light"]{--bg:#f7f9fc;--surface:#ffffff;--surface-2:#eef4fc;--border:#dde5f2;--accent:#2679d8;--accent-2:#0ea5e9;--text:#16243a;--muted:#5b6d87;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--radius:14px}`,
   },
   {
     id: 'fluent',
@@ -301,7 +301,7 @@ export class UIService {
   async seed(): Promise<void> {
     for (const t of BUILTIN_THEMES) {
       await this.db.write((d) =>
-        d.prepare('INSERT INTO themes (id, label, description, css, builtin) VALUES (?, ?, ?, ?, 1) ON CONFLICT(id) DO NOTHING').run(t.id, t.label, t.description, t.css),
+        d.prepare('INSERT INTO themes (id, label, description, css, builtin) VALUES (?, ?, ?, ?, 1) ON CONFLICT(id) DO UPDATE SET label = excluded.label, description = excluded.description, css = excluded.css WHERE themes.builtin = 1').run(t.id, t.label, t.description, t.css),
       );
     }
     for (const m of BUILTIN_MASCOTS) {
@@ -386,6 +386,46 @@ export class UIService {
         .prepare('INSERT INTO mascots (id, name, description, manifest, sprites, builtin) VALUES (?, ?, ?, ?, ?, 0)')
         .run(valid.manifest.id, valid.manifest.name, valid.manifest.description ?? '', safeJson(valid.manifest), safeJson(valid.sprites)),
     );
+  }
+
+  /** 上传自定义吉祥物图片（魔数校验、<=1MB），生成五态精灵并立即启用 */
+  async uploadCustomImageMascot(input: { name?: string; imageBase64?: string; mime?: string }): Promise<{ id: string; mascots: { id: string; name: string; description: string }[] }> {
+    const rawB64 = String(input.imageBase64 ?? '').replace(/^data:[^;]+;base64,/, '').trim();
+    const buf = Buffer.from(rawB64, 'base64');
+    if (!buf.length) throw new Error('图片内容为空');
+    if (buf.length > 1024 * 1024) throw new Error('吉祥物图片请控制在 1MB 以内');
+    const info = detectImage(buf);
+    if (!info) throw new Error('仅支持 PNG / JPG / WebP / GIF（魔数校验未通过）');
+    const id = `mascot-${Math.random().toString(36).slice(2, 8)}`;
+    const name = String(input.name ?? '').trim() || '我的吉祥物';
+    const dataUrl = `data:${info.mime ?? (info.ext === 'jpg' ? 'image/jpeg' : `image/${info.ext}`)};base64,${buf.toString('base64')}`;
+    const states: Record<string, { type: string; data: string }> = { idle: { type: 'image', data: dataUrl } };
+    await this.db.write((d) => {
+      d.prepare('INSERT INTO mascots (id, name, description, manifest, sprites, builtin) VALUES (?, ?, ?, ?, ?, 0)').run(
+        id,
+        name.slice(0, 32),
+        '用户自定义上传吉祥物',
+        safeJson({ id, name: name.slice(0, 32), description: '用户自定义上传吉祥物' }),
+        safeJson(states),
+      );
+    });
+    const cur = this.getConfig();
+    const next: UiConfig = { ...cur, mascot: { ...cur.mascot, id, name: name.slice(0, 32), enabled: true } };
+    await this.db.set('ui_config', JSON.stringify(next));
+    return { id, mascots: this.mascots().map((m) => ({ id: m.id, name: m.name, description: m.description })) };
+  }
+
+  async deleteCustomMascot(id: string): Promise<void> {
+    const row = this.getMascot(id);
+    if (!row) throw new Error('吉祥物不存在');
+    if (row.builtin) throw new Error('内置吉祥物不可删除');
+    await this.db.write((d) => {
+      d.prepare('DELETE FROM mascots WHERE id = ?').run(id);
+    });
+    const cur = this.getConfig();
+    if (cur.mascot.id === id) {
+      await this.db.set('ui_config', JSON.stringify({ ...cur, mascot: { ...cur.mascot, id: 'nova', name: 'Nova' } }));
+    }
   }
 
   /** 背景图上传：魔数校验 + 5MB 上限 + sha256 文件名 + 时间戳防缓存，存 ./data/uploads/ui/ */

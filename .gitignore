@@ -19,3 +19,6 @@ platforms/ios/NexusControl.xcodeproj/
 platforms/harmony/.hvigor/
 platforms/harmony/oh_modules/
 platforms/harmony/build/
+# Android 内置运行时由 scripts/prepare-runtime.mjs 生成
+platforms/android/app/src/main/jniLibs/
+platforms/android/app/src/main/assets/server/

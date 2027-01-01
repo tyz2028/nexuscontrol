@@ -63,7 +63,7 @@ test.describe('NexusControl 首次启动与核心流程', () => {
     await page.click('.theme-card:has-text("午夜紫")');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'midnight');
     expect(await page.evaluate(() => (window as any).__noReloadMarker)).toBe('alive');
-    expect(before).toBe('dark');
+    expect(before).toBe('light'); // v0.3 起默认清亮白主题
     // 变量契约生效
     const bg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
     expect(bg).toBe('#0e0a1c');

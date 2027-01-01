@@ -8,6 +8,11 @@ export interface AppConfig {
   dataDir: string;
   mode: AppMode;
   adminPassword?: string;
+  adminUser: string;
+  /** 新实例默认 root/123456 自动引导（可用 NEXUS_DEFAULT_CREDENTIALS=0 关闭回到首次设密向导） */
+  defaultCredentials: boolean;
+  /** 外部统一网关默认 Bearer Key（可选，也可在控制台生成多枚网关密钥） */
+  gatewayApiKey?: string;
   translateBackend?: string;
   remoteUrl?: string;
   faults: Set<string>;
@@ -46,10 +51,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const dataDir = path.resolve(env.NEXUS_DATA_DIR ?? path.join(process.cwd(), 'data'));
   return {
     port,
-    bind: env.NEXUS_BIND ?? '127.0.0.1',
+    bind: env.NEXUS_BIND ?? '0.0.0.0',
     dataDir,
     mode: env.NEXUS_MODE === 'remote' ? 'remote' : 'local',
     adminPassword: env.NEXUS_ADMIN_PASSWORD || undefined,
+    adminUser: env.NEXUS_ADMIN_USER || 'root',
+    defaultCredentials: env.NEXUS_DEFAULT_CREDENTIALS !== '0',
+    gatewayApiKey: env.NEXUS_GATEWAY_API_KEY || undefined,
     translateBackend: env.NEXUS_TRANSLATE_BACKEND || undefined,
     remoteUrl: env.NEXUS_REMOTE_URL || undefined,
     faults,

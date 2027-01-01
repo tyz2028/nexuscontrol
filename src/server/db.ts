@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { openSqlite, SqliteHandle } from './sqlite.js';
 
 export const SCHEMA_VERSION = 3;
 
@@ -440,7 +440,7 @@ export interface DbOptions {
 }
 
 export class Db {
-  raw: Database.Database;
+  raw: SqliteHandle;
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(readonly dataDir: string) {
@@ -449,9 +449,9 @@ export class Db {
     this.migrate();
   }
 
-  private open(): Database.Database {
+  private open(): SqliteHandle {
     const file = path.join(this.dataDir, 'nexus.db');
-    const raw = new Database(file);
+    const raw = openSqlite(file);
     // 规格要求：WAL + busy_timeout 5000ms
     raw.pragma('journal_mode = WAL');
     raw.pragma('synchronous = NORMAL');
@@ -482,9 +482,9 @@ export class Db {
   }
 
   /** 单写者队列：所有写事务排队串行执行 */
-  write<T>(fn: (db: Database.Database) => T): Promise<T> {
+  write<T>(fn: (db: SqliteHandle) => T): Promise<T> {
     const run = async () => {
-      const tx = this.raw.transaction((inner: (d: Database.Database) => T) => inner(this.raw));
+      const tx = this.raw.transaction((inner: (d: SqliteHandle) => T) => inner(this.raw));
       return tx(fn);
     };
     const next = this.chain.then(run, run);
@@ -492,7 +492,7 @@ export class Db {
     return next;
   }
 
-  read<T>(fn: (db: Database.Database) => T): T {
+  read<T>(fn: (db: SqliteHandle) => T): T {
     return fn(this.raw);
   }
 

@@ -47,6 +47,10 @@ import { RetentionService } from './retention.js';
 import { BackupTargetService } from './backup-targets.js';
 import { TerminalService } from './terminal.js';
 import { collectDiagnostics } from './diagnostics.js';
+import { OctopusService } from './octopus.js';
+import { QuotaPoolService } from './quota.js';
+import { ExternalGateway } from './gateway-external.js';
+import { listPresets } from './providers-presets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -105,6 +109,9 @@ export interface App {
   retention: RetentionService;
   backupTargets: BackupTargetService;
   terminal: TerminalService;
+  octopus: OctopusService;
+  quotaPool: QuotaPoolService;
+  externalGateway: ExternalGateway;
   startedAt: number;
   vault: Map<number, VaultEntry>;
   server: http.Server;
@@ -148,6 +155,12 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   const backupTargets = new BackupTargetService(db, cfg);
   const startedAt = Date.now();
   const terminal = new TerminalService(db, cfg, bus, (token) => auth.validate(token));
+  const octopus = new OctopusService(db, cfg, gateway);
+  const quotaPool = new QuotaPoolService(db, gateway, octopus);
+  const externalGateway = new ExternalGateway(db, cfg, gateway, auth, () => {
+    const first = vault.entries().next().value as [number, VaultEntry] | undefined;
+    return first ? { userId: first[0], dek: first[1].dek } : undefined;
+  });
   const vault = new Map<number, VaultEntry>();
 
   // ---- 初始化：渠道注册、种子数据、崩溃恢复 ----
@@ -192,8 +205,17 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   if (!db.get('webhook_url')) await db.set('webhook_url', '');
 
   const bootstrap = await auth.ensureBootstrap();
+  if (auth.isDefaultCredentials()) {
+    // 默认凭据引导阶段自动解锁 DEK 内存，使外部网关与插件开箱可用
+    try {
+      const u = await keys.unlock('123456');
+      vault.set(u.userId, { dek: u.dek, keyVersion: u.keyVersion });
+    } catch {
+      /* ignore */
+    }
+  }
   if (bootstrap.created) {
-    await audit.log({ actor: 'system', action: 'auth.bootstrap', resource: 'user', meta: { source: 'NEXUS_ADMIN_PASSWORD' } });
+    await audit.log({ actor: 'system', action: 'auth.bootstrap', resource: 'user', meta: { source: bootstrap.source === 'env' ? 'NEXUS_ADMIN_PASSWORD' : 'default_credentials' } });
   }
 
   const recoveryReport = await tasks.recoverOnBoot();
@@ -235,6 +257,9 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     retention,
     backupTargets,
     terminal,
+    octopus,
+    quotaPool,
+    externalGateway,
     startedAt,
     vault,
     server: undefined as unknown as http.Server,
@@ -272,18 +297,40 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   });
 
   router.add('GET', '/api/auth/status', 'public', (ctx) => {
+    const u = keys.getUser();
     ctx.jsonRes(200, {
       service: 'nexuscontrol',
       initialized: auth.isInitialized(),
       needsSetup: !auth.isInitialized(),
       mode: cfg.mode,
       version: SERVICE_VERSION,
-      defaultCredentials: false,
+      defaultCredentials: auth.isDefaultCredentials(),
+      username: u?.username ?? null,
       config: publicConfig(cfg),
     });
   });
 
   router.add('POST', '/api/auth/setup', 'auth', async (ctx) => {
+    if (auth.isInitialized() && auth.isDefaultCredentials()) {
+      // 默认凭据（root/123456）首次设置新密码：视为初始化改密，可一并改用户名
+      const password = String(ctx.json?.password ?? '');
+      const username = ctx.json?.username ? String(ctx.json.username).trim() : undefined;
+      let res: Awaited<ReturnType<typeof auth.changePassword>>;
+      try {
+        res = await auth.changePassword('123456', password);
+        if (username) await keys.changeUsername(username);
+      } catch (err) {
+        throw new HttpError(400, 'INVALID_PASSWORD', (err as Error).message);
+      }
+      await audit.log({ requestId: ctx.requestId, actor: 'setup', action: 'auth.setup', resource: 'user', meta: { mode: 'default-rotation' }, ip: ctx.ip });
+      const login = await auth.login(password, 'setup');
+      vault.set(login.userId, { dek: (await keys.unlock(password)).dek, keyVersion: (await keys.unlock(password)).keyVersion });
+      const maxAge = Math.floor(cfg.sessionTtlHours * 3600);
+      ctx.jsonRes(201, { recoveryCode: res.recoveryCode, token: login.token, expiresAt: login.expiresAt, userId: login.userId, username: keys.getUser()?.username, defaultCredentials: false }, {
+        'set-cookie': `nexus_session=${login.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${cfg.isProduction ? '; Secure' : ''}`,
+      });
+      return;
+    }
     if (auth.isInitialized()) throw new HttpError(409, 'ALREADY_INITIALIZED', '系统已初始化，请直接登录');
     const password = String(ctx.json?.password ?? '');
     let recoveryCode: string;
@@ -305,19 +352,20 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
 
   router.add('POST', '/api/auth/login', 'auth', async (ctx) => {
     const password = String(ctx.json?.password ?? '');
-    if (!password) throw new HttpError(400, 'BAD_REQUEST', '请输入主密码');
+    const username = ctx.json?.username !== undefined && ctx.json?.username !== null ? String(ctx.json.username).trim() : undefined;
+    if (!password) throw new HttpError(400, 'BAD_REQUEST', '请输入密码');
     let login: { token: string; expiresAt: string; userId: number };
     try {
-      login = await auth.login(password, 'web');
+      login = await auth.login(password, 'web', username || undefined);
     } catch (err) {
       await audit.log({ requestId: ctx.requestId, actor: 'anonymous', action: 'auth.login', outcome: 'denied', ip: ctx.ip, meta: { reason: (err as Error).name } });
-      throw new HttpError(401, 'BAD_PASSWORD', '主密码错误');
+      throw new HttpError(401, 'BAD_PASSWORD', '用户名或密码错误');
     }
     const unlocked = await keys.unlock(password);
     vault.set(login.userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
     await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'auth.login', outcome: 'ok', ip: ctx.ip });
     const maxAge = Math.floor(cfg.sessionTtlHours * 3600);
-    ctx.jsonRes(200, { token: login.token, expiresAt: login.expiresAt, userId: login.userId }, {
+    ctx.jsonRes(200, { token: login.token, expiresAt: login.expiresAt, userId: login.userId, username: keys.getUser()?.username ?? 'root', defaultCredentials: auth.isDefaultCredentials() }, {
       'set-cookie': `nexus_session=${login.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${cfg.isProduction ? '; Secure' : ''}`,
     });
   });
@@ -408,6 +456,13 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     } catch (err) {
       if (err instanceof CryptoError) throw new HttpError(401, 'BAD_PASSWORD', '当前主密码错误');
       throw new HttpError(400, 'INVALID_PASSWORD', (err as Error).message);
+    }
+    if (ctx.json?.newUsername !== undefined && String(ctx.json.newUsername).trim()) {
+      try {
+        await keys.changeUsername(String(ctx.json.newUsername));
+      } catch (err) {
+        throw new HttpError(400, 'INVALID_USERNAME', (err as Error).message);
+      }
     }
     const unlocked = await keys.unlock(newPassword);
     vault.set(a.userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
@@ -825,6 +880,26 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     }
   });
 
+  router.add('POST', '/api/ui/mascots/custom-image', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const res = await ui.uploadCustomImageMascot(ctx.json ?? {});
+      ctx.jsonRes(201, { ok: true, ...res, public: ui.publicConfig() });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_MASCOT_IMAGE', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/ui/mascots/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      await ui.deleteCustomMascot(ctx.params.id);
+      ctx.jsonRes(200, { ok: true, public: ui.publicConfig() });
+    } catch (err) {
+      throw new HttpError(400, 'MASCOT_DELETE_FAILED', (err as Error).message);
+    }
+  });
+
   // 匿名公开配置（白名单构造，ADR-006）
   router.add('GET', '/api/ui/public', 'public', (ctx) => {
     ctx.jsonRes(200, ui.publicConfig(), { 'cache-control': 'public, max-age=15' });
@@ -840,7 +915,10 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     const sprite = ui.mascotSprite(ctx.params.id, ctx.params.state);
     if (!sprite) throw new HttpError(404, 'NOT_FOUND', '吉祥物不存在');
     if (sprite.type === 'svg') ctx.send(200, sprite.data, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=60' });
-    else ctx.send(200, Buffer.from(String(sprite.data).replace(/^data:[^;]+;base64,/, ''), 'base64'), { 'content-type': 'image/png', 'cache-control': 'public, max-age=60' });
+    else {
+      const dm = /^data:([^;]+);base64,/.exec(String(sprite.data));
+      ctx.send(200, Buffer.from(String(sprite.data).replace(/^data:[^;]+;base64,/, ''), 'base64'), { 'content-type': dm ? dm[1] : 'image/png', 'cache-control': 'public, max-age=60' });
+    }
   });
 
   router.add('GET', '/api/ui/background/:file', 'public', (ctx) => {
@@ -1338,6 +1416,157 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     ctx.jsonRes(200, { diagnostics: report });
   });
 
+  // ---------------- 模型服务商预设、拉取模型与外部统一网关密钥（v0.3.0） ----------------
+  router.add('GET', '/api/providers/presets', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { presets: listPresets() });
+  });
+
+  router.add('POST', '/api/providers/:id/fetch-models', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const res = await gateway.fetchModels(ctx.params.id, v.dek);
+      ctx.jsonRes(200, res);
+    } catch (err) {
+      throw new HttpError(502, 'FETCH_MODELS_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('PUT', '/api/providers/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const body = ctx.json ?? {};
+      const models = body.models !== undefined ? (Array.isArray(body.models) ? body.models.map(String) : String(body.models).split(',').map((s: string) => s.trim()).filter(Boolean)) : undefined;
+      ctx.jsonRes(200, { provider: await gateway.updateProviderMeta(ctx.params.id, { label: body.label ? String(body.label) : undefined, models, enabled: body.enabled }) });
+    } catch (err) {
+      throw new HttpError(400, 'BAD_PROVIDER', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/gateway-keys', 'api', (ctx) => {
+    requireAuth(ctx);
+    const port = (server.address() as any)?.port ?? cfg.port;
+    const host = cfg.bind === '0.0.0.0' ? (ctx.req.headers.host?.split(':')[0] || '127.0.0.1') : cfg.bind;
+    ctx.jsonRes(200, {
+      keys: externalGateway.listKeys(),
+      endpoints: { openaiBase: `http://${host}:${port}/v1`, anthropicBase: `http://${host}:${port}`, bind: cfg.bind, port },
+    });
+  });
+
+  router.add('POST', '/api/gateway-keys', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const key = await externalGateway.createKey(ctx.json?.label ? String(ctx.json.label) : undefined);
+    ctx.jsonRes(201, key);
+  });
+
+  router.add('DELETE', '/api/gateway-keys/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await externalGateway.revokeKey(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('GET', '/v1/models', 'public', (ctx) => externalGateway.listModels(ctx));
+  router.add('POST', '/v1/chat/completions', 'public', (ctx) => externalGateway.chatCompletions(ctx));
+  router.add('POST', '/v1/messages', 'public', (ctx) => externalGateway.anthropicMessages(ctx));
+  router.add('POST', '/v1/responses', 'public', (ctx) => externalGateway.responses(ctx));
+
+  // ---------------- Octopus 章鱼终端原生登录、云主机与额度池 ----------------
+  router.add('GET', '/api/octopus/status', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, octopus.status());
+  });
+
+  router.add('GET', '/api/octopus/server-meta', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.serverMeta(ctx.query.get('serverUrl') ?? undefined));
+  });
+
+  router.add('POST', '/api/octopus/login/device/start', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.startDeviceLogin(ctx.json?.serverUrl, ctx.json?.deviceName));
+  });
+
+  router.add('POST', '/api/octopus/login/device/poll', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.pollDeviceLogin(ctx.json?.serverUrl, String(ctx.json?.deviceCode ?? '')));
+  });
+
+  router.add('POST', '/api/octopus/login/email/start', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.startEmailLogin(ctx.json ?? {}));
+  });
+
+  router.add('POST', '/api/octopus/login/email/verify', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.verifyEmailLogin(ctx.json ?? {}));
+  });
+
+  router.add('POST', '/api/octopus/login/oauth/start', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.startOAuthLogin(ctx.json ?? {}));
+  });
+
+  router.add('POST', '/api/octopus/import-token', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.importTokens(ctx.json ?? {}));
+  });
+
+  router.add('POST', '/api/octopus/logout', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await octopus.logout();
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('GET', '/api/octopus/cloud', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.cloudOverview());
+  });
+
+  router.add('POST', '/api/octopus/cloud', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(201, { machine: await octopus.createCloud(ctx.json ?? {}) });
+  });
+
+  router.add('POST', '/api/octopus/cloud/:id/action', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { result: await octopus.cloudAction(ctx.params.id, String(ctx.json?.action ?? 'get')) });
+  });
+
+  router.add('POST', '/api/octopus/cloud/:id/preview', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.createPreview(ctx.params.id, Number(ctx.json?.port ?? 3000)));
+  });
+
+  router.add('GET', '/api/octopus/billing', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await octopus.billing());
+  });
+
+  router.add('POST', '/api/octopus/connect-ai', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    const res = await octopus.connectAiProvider(v.dek, v.keyVersion, ctx.json?.protocol === 'anthropic' ? 'anthropic' : 'openai');
+    ctx.jsonRes(201, { ok: true, providerId: (res.provider as { id: string }).id, modelCount: res.modelCount });
+  });
+
+  // ---------------- 额度池 ----------------
+  router.add('GET', '/api/quota-pool', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    ctx.jsonRes(200, await quotaPool.getPool(v.dek, { refresh: ctx.query.get('refresh') === '1' }));
+  });
+
+  router.add('PUT', '/api/quota-pool/manual', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      await quotaPool.setManual(String(ctx.json?.providerId ?? ''), ctx.json ?? {});
+      ctx.jsonRes(200, { ok: true });
+    } catch (err) {
+      throw new HttpError(400, 'BAD_QUOTA', (err as Error).message);
+    }
+  });
+
   // ---------------- 静态资源 ----------------
   router.add('GET', '/', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
   router.add('GET', '/device', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
@@ -1391,6 +1620,16 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
 
     try {
       if (method === 'OPTIONS') {
+        if (url.pathname.startsWith('/v1/')) {
+          send(204, '', {
+            allow: 'GET,POST,OPTIONS',
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET,POST,OPTIONS',
+            'access-control-allow-headers': 'authorization, content-type, x-api-key, anthropic-version',
+            'access-control-max-age': '600',
+          });
+          return;
+        }
         send(204, '', { allow: 'GET,POST,PUT,PATCH,DELETE,OPTIONS' });
         return;
       }

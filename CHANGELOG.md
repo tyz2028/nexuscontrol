@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，每个版本由 GitHub Actions 自动发布到 npm、GitHub Releases 与 GHCR。
 
+## [0.3.0] - 2027-01-01
+
+### 新增
+
+- **一体化服务端 + 轻客户端拆分**：CLI 新增 `nexuscontrol server`（默认子命令，整合全部服务端能力，默认绑定 `0.0.0.0:8080`，支持 `--port` / `--bind`）与 `nexuscontrol client`（轻客户端，默认 `127.0.0.1:8081`，支持 `--server` 指定默认远端；本地只提供静态壳与反向代理，支持页面内切换服务端地址，或切回本机本地运行）。
+- **默认凭据引导**：首次启动自动以 `root` / `123456` 初始化并落库 `default_credentials` 标记；登录页默认回填用户名 `root`，登录后顶部显示改密提醒横幅；支持登录后在「设置与安全」一并修改用户名与强密码，改密后清除默认标记。设 `NEXUS_DEFAULT_CREDENTIALS=0` 可恢复首次设密强密码向导；提供 `NEXUS_ADMIN_PASSWORD` 时优先采用环境变量强密码。
+- **Octopus（章鱼终端）原生登录与云主机接管**：新增 `src/server/octopus.ts` 与「云主机」页——实现 P-256 ECDSA（IEEE-P1363）设备密钥签名协议，支持设备码授权登录（自动轮询）、邮箱验证码、GitHub/Google OAuth、导入 Token 四种方式；Token 加密存储并自动刷新；登录后可查看与管理云主机（开机/唤醒、休眠、重置、创建实例、生成端口预览链接）、检测官方服务可达性、一键把 Octopus AI 网关接入模型供应商（OpenAI / Anthropic 协议）。
+- **额度池**：新增 `src/server/quota.ts` 与「额度池」页——聚合 Octopus 钱包/积分额度与本地各模型供应商的调用量、配额使用情况，支持手动填写上游总额度与单位并持久化。
+- **多服务商预设与模型拉取**：新增 `src/server/providers-presets.ts`（16+ 服务商预设：OpenAI、Anthropic、DeepSeek、Moonshot、OpenRouter、智谱、通义、Groq、SiliconFlow、Mistral、Ollama 等）与 `GET /api/providers/presets`、`POST /api/providers/:id/fetch-models`，支持一键添加预设供应商、从上游拉取真实模型列表回填。
+- **外部统一网关**：新增 `src/server/gateway-external.ts` 与「模型与协议」页配置卡片——生成网关访问密钥（Bearer），对外暴露兼容 OpenAI 的 `GET /v1/models`、`POST /v1/chat/completions`（含 SSE 流式）以及兼容 Anthropic 的 `POST /v1/messages`、`/v1/responses`，附跨域 CORS 预检，配置好后可在局域网或公网任意机器、任意客户端工具（Cursor、Codex、Cherry Studio、Claude Code 等）直接填写地址与密钥使用。
+- **Android 内置本地运行时**：APK 体积从约 72KB 升级到约 64MB，内置 Termux Node.js 运行时（arm64-v8a 与 armeabi-v7a，16KB 页对齐）与纯 JS 服务端载荷（`node:sqlite` + `scrypt` 回退，零 `.node` 原生扩展依赖）；以 `libnexusnode.so` 形式打包进 `jniLibs` 并启用 `extractNativeLibs`，由前台服务 `LocalRuntimeService`（`dataSync` 类型）启动并通过 WakeLock/WifiLock 保活。启动页支持「本地运行」（自定义端口、可选开放局域网 0.0.0.0、自动等待 `/healthz` 就绪后进入 WebView）与「连接远端」（填地址 + 用户名密码登录）双模式切换；菜单支持重启/停止本地服务、查看运行日志。
+- **安卓权限适配**：声明并按需申请 `POST_NOTIFICATIONS`（Android 13+ 动态申请）、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`（界面提供一键申请后台保活白名单入口）、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`，保持 `usesCleartextTraffic` 支持局域网 HTTP；前台服务通知带「停止服务」操作按钮。
+- **自定义图片吉祥物**：`POST /api/ui/mascots/custom-image`（1MB 内，PNG/JPG/WebP/GIF 魔数校验）与 `DELETE /api/ui/mascots/:id`，外观中心支持上传自己的图片作为吉祥物并立即全局启用或删除。
+- **GitHub Pages 介绍页**：更新 `site/index.html` 至 v0.3.0（含 GHCR 镜像一键拉取命令、服务端/客户端说明、Octopus 云主机与额度池截图），新增 `.github/workflows/pages.yml` 自动部署到 `https://tyz2028.github.io/nexuscontrol/`。
+
+### 变更与改进
+
+- **默认绑定与亮白外观**：默认监听地址从 `127.0.0.1` 改为 `0.0.0.0`；默认主题改为清亮白 `light`（背景 `#F5F8FC`、主色 `#2679D8`），左侧栏新增收起/展开按钮并持久化状态。
+- **纯 JS 运行时回退**：新增 `src/server/sqlite.ts`（优先 better-sqlite3，失败回退 Node 内置 `node:sqlite`），`crypto.ts` 密钥派生在缺少原生 `@node-rs/argon2` 时回退 `crypto.scryptSync`；`bin/nexuscontrol.mjs` 在预编译二进制补装失败时自动回退内置 SQLite 引擎而非退出报错，保证 npm 安装与启动零报错。
+- 测试扩充至 88 项单元/集成测试与 15 项 Playwright E2E（新增 v0.3.0 默认绑定与凭据、Octopus 签名闭环、跨机客户端代理、外部双协议网关、自定义吉祥物与改密闭环用例）。
+
 ## [0.2.3] - 2027-01-01
 
 ### 新增与变更

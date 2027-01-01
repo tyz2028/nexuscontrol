@@ -50,8 +50,8 @@ export class KeyManager {
     return this.db.read((d) => d.prepare('SELECT * FROM users ORDER BY id LIMIT 1').get() as UserRow | undefined);
   }
 
-  async initialize(password: string, username = 'admin'): Promise<{ recoveryCode: string; userId: number }> {
-    const weak = validatePasswordStrength(password);
+  async initialize(password: string, username = 'admin', allowWeakBootstrap = false): Promise<{ recoveryCode: string; userId: number }> {
+    const weak = allowWeakBootstrap ? null : validatePasswordStrength(password);
     if (weak) throw new Error(weak);
     if (this.hasUser()) throw new Error('系统已初始化，禁止重复设置');
 
@@ -73,6 +73,16 @@ export class KeyManager {
       return Number(info.lastInsertRowid);
     });
     return { recoveryCode, userId };
+  }
+
+  async changeUsername(newUsername: string): Promise<void> {
+    const clean = String(newUsername ?? '').trim();
+    if (!/^[A-Za-z0-9_.-]{1,32}$/.test(clean)) throw new Error('用户名需为 1-32 位字母、数字、点、下划线或短横线');
+    const user = this.getUser();
+    if (!user) throw new Error('系统尚未初始化');
+    await this.db.write((d) => {
+      d.prepare('UPDATE users SET username = ?, updated_at = ? WHERE id = ?').run(clean, nowIso(), user.id);
+    });
   }
 
   /** 用主密码解出 DEK；失败抛 BAD_PASSWORD */

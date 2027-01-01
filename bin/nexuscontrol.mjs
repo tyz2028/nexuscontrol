@@ -50,15 +50,19 @@ if (!noDbNeeded) {
     }
   }
   if (dbError) {
-    console.error('[nexuscontrol] 无法加载 better-sqlite3 原生模块：');
-    console.error(String(dbError && dbError.message ? dbError.message : dbError).split('\n').slice(0, 3).join('\n'));
-    console.error('');
-    console.error('这通常是因为 npm 拦截了依赖的安装脚本。可任选一种方式修复：');
-    console.error('  npm rebuild better-sqlite3 --allow-scripts=better-sqlite3');
-    console.error('  npm install -g nexuscontrol --allow-scripts=better-sqlite3,ssh2,cpu-features');
-    console.error('  或在 ~/.npmrc 中写入：allow-scripts=better-sqlite3,ssh2,cpu-features');
-    console.error('若仍失败，请确认本机有可用的构建工具链（Linux: build-essential python3，Windows: VS Build Tools，macOS: xcode-select --install）。');
-    process.exit(1);
+    // 原生模块仍不可用时回退到 Node 内置 node:sqlite（纯 JS / 内置运行时环境零报错可用）
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const m = new DatabaseSync(':memory:');
+      m.close();
+      dbError = null;
+      console.error('[nexuscontrol] better-sqlite3 未就绪，已自动切换 Node 内置 SQLite 引擎继续启动。');
+    } catch {
+      console.error('[nexuscontrol] 无法加载 SQLite 引擎（better-sqlite3 原生绑定缺失且 node:sqlite 不可用）：');
+      console.error(String(dbError && dbError.message ? dbError.message : dbError).split('\n').slice(0, 3).join('\n'));
+      console.error('请使用 Node.js 22.5+ 运行，或执行：npm rebuild better-sqlite3 --allow-scripts=better-sqlite3');
+      process.exit(1);
+    }
   }
 }
 

@@ -1,14 +1,14 @@
 /* NexusControl 设计系统
    变量契约：--bg / --surface / --accent / --text / --radius / --font-family（由主题 CSS 覆盖） */
 :root {
-  --bg: #0b0f17;
-  --surface: #131a26;
-  --surface-2: #1a2333;
-  --border: #243044;
-  --accent: #4f8cff;
-  --accent-2: #22d3ee;
-  --text: #e6edf7;
-  --muted: #8b9bb4;
+  --bg: #f7f9fc;
+  --surface: #ffffff;
+  --surface-2: #eef4fc;
+  --border: #dde5f2;
+  --accent: #2679d8;
+  --accent-2: #0ea5e9;
+  --text: #16243a;
+  --muted: #5b6d87;
   --ok: #34d399;
   --warn: #fbbf24;
   --err: #f87171;
@@ -269,3 +269,14 @@ details summary { cursor: pointer; }
 form.col > button { align-self: flex-start; width: auto; }
 form.col > .row > button { align-self: auto; }
 .row > .pill { flex: 0 0 auto; }
+
+/* v0.3 侧栏收起与默认密码提醒 */
+.shell.sidebar-collapsed { grid-template-columns: 1fr; }
+.shell.sidebar-collapsed .sidebar { display: none; }
+.brand .collapse-btn { margin-left: auto; width: 26px; height: 26px; padding: 0; flex-shrink: 0; }
+.sidebar-toggle-top { display: inline-flex; align-items: center; justify-content: center; }
+.banner-warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: color-mix(in srgb, var(--warn) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border)); color: var(--text); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }
+a.btn, a.btn-link { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+@media (max-width: 820px) {
+  .sidebar-toggle-top, .brand .collapse-btn { display: none !important; }
+}

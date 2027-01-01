@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { openSqlite, SqliteHandle } from './sqlite.js';
 import { Db, SCHEMA_VERSION } from './db.js';
 import { AppConfig } from './config.js';
 import { KeyManager } from './keys.js';
@@ -56,7 +56,7 @@ export class BackupService {
     stmt.run(file);
     const size = fs.statSync(file).size;
     const checksum = sha256Hex(fs.readFileSync(file));
-    const check = new Database(file, { readonly: true });
+    const check = openSqlite(file, { readonly: true });
     const integrity = String(check.pragma('integrity_check', { simple: true }));
     const schemaVersion = Number((check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined)?.value ?? 0);
     check.close();
@@ -82,9 +82,9 @@ export class BackupService {
 
   /** 用给定主密码校验能否解开备份中的用户密钥 */
   async verifyBackupPassword(file: string, password: string): Promise<{ ok: boolean; message?: string }> {
-    let check: Database.Database | undefined;
+    let check: SqliteHandle | undefined;
     try {
-      check = new Database(file, { readonly: true, fileMustExist: true });
+      check = openSqlite(file, { readonly: true, fileMustExist: true });
       const user = check.prepare('SELECT kdf_salt, wrapped_dek FROM users ORDER BY id LIMIT 1').get() as { kdf_salt: string; wrapped_dek: string } | undefined;
       if (!user) return { ok: false, message: '备份中不包含用户记录' };
       const kek = await deriveKek(password, Buffer.from(user.kdf_salt, 'base64'));
@@ -106,7 +106,7 @@ export class BackupService {
     const safeFile = path.isAbsolute(file) ? file : path.join(this.dir(), path.basename(file));
     if (!fs.existsSync(safeFile)) return { ok: false, code: 'NOT_FOUND', message: '备份文件不存在' };
 
-    const check = new Database(safeFile, { readonly: true });
+    const check = openSqlite(safeFile, { readonly: true });
     const integrity = String(check.pragma('integrity_check', { simple: true }));
     check.close();
     if (integrity !== 'ok') return { ok: false, code: 'INTEGRITY', message: `备份文件损坏（integrity_check=${integrity}），已拒绝恢复，现有数据未改动` };

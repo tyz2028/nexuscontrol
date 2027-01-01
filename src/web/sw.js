@@ -1,5 +1,5 @@
 /* NexusControl PWA Service Worker：应用壳缓存 + 离线兜底（API 永不缓存） */
-const CACHE = 'nexuscontrol-shell-v3';
+const CACHE = 'nexuscontrol-shell-v4';
 const SHELL = ['/', '/assets/styles.css', '/assets/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

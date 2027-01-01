@@ -1,0 +1,43 @@
+name: GitHub Pages 介绍页
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: 构建并发布介绍页到 Pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验介绍页文件齐全
+        run: |
+          set -euo pipefail
+          test -f site/index.html
+          for f in logo.png favicon.png 03-dashboard.png 04-models.png 16-cloud.png 17-pool.png; do
+            test -f "site/assets/$f"
+          done
+          echo "emoji check:" && ! grep -P '[\x{1F300}-\x{1FAFF}]' site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
