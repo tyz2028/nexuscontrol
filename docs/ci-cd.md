@@ -90,7 +90,8 @@ cp .env.example .env    # 修改 NEXUS_ADMIN_PASSWORD / NEXUS_BIND / NEXUS_TRANS
 | 触发提交 | 版本 | 说明 |
 | --- | --- | --- |
 | `25c5ddb` | `v0.1.0` | 首次发布：校验通过，产出发行包 + `.sha256`、GHCR `v0.1.0`/`latest` 镜像、GitHub Release |
-| 本文档补充（第二次推送） | `v0.1.1` | 验证自动递增 patch + 版本提交 + 再次发布 |
+| `eb85865` | `v0.1.1` | 验证自动递增 patch、自动生成 `chore(release): v0.1.1 [skip ci]` 提交、再次发布 |
+| 打包清理（第三次推送） | `v0.1.2` | 移除发行包内误带的空 `release/` 目录 |
 
 ## 本地等价检查
 
