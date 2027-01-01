@@ -283,6 +283,11 @@ function buildServerPayload() {
   const out = path.join(APP_DIR, 'src/main/assets/server');
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'node_modules'), { recursive: true });
+  // 某些 job（如 Android）只准备 Java/SDK，未在仓库根执行 npm ci，这里自检并补齐构建依赖
+  if (!fs.existsSync(path.join(REPO_ROOT, 'node_modules/.bin/tsc')) || PURE_JS_MODULES.some((m) => !fs.existsSync(path.join(REPO_ROOT, 'node_modules', m)))) {
+    console.log('[runtime] 根目录缺少构建依赖，自动执行 npm ci …');
+    execFileSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: REPO_ROOT, stdio: 'inherit' });
+  }
   execFileSync('npm', ['run', 'build'], { cwd: REPO_ROOT, stdio: 'inherit' });
   fs.cpSync(path.join(REPO_ROOT, 'dist'), path.join(out, 'dist'), { recursive: true });
   const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
