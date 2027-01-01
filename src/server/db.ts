@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** 每个迁移必须幂等（可重复执行），便于 PostgreSQL 侧同名脚本对齐。 */
 export const MIGRATIONS: { id: string; sql: string }[] = [
@@ -304,6 +304,131 @@ CREATE TABLE IF NOT EXISTS scheduled_runs (
   task_id TEXT NOT NULL,
   started_at TEXT NOT NULL,
   status TEXT NOT NULL
+);
+`,
+  },
+  {
+    id: '0003_control_plane',
+    sql: `
+ALTER TABLE plugins ADD COLUMN source TEXT;
+ALTER TABLE plugins ADD COLUMN package_dir TEXT;
+ALTER TABLE plugins ADD COLUMN signature TEXT;
+ALTER TABLE plugins ADD COLUMN key_id TEXT;
+ALTER TABLE plugins ADD COLUMN permissions TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE plugins ADD COLUMN last_error TEXT;
+ALTER TABLE plugins ADD COLUMN last_good_version TEXT;
+
+CREATE TABLE IF NOT EXISTS plugin_approvals (
+  id TEXT PRIMARY KEY,
+  plugin_id TEXT NOT NULL,
+  permission TEXT NOT NULL,
+  action TEXT NOT NULL,
+  params TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_at TEXT NOT NULL,
+  decided_at TEXT,
+  decided_by TEXT
+);
+CREATE TABLE IF NOT EXISTS plugin_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  plugin_id TEXT,
+  method TEXT,
+  status TEXT NOT NULL,
+  permission TEXT,
+  ms INTEGER NOT NULL DEFAULT 0,
+  request_id TEXT,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS connectors (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  config_encrypted TEXT NOT NULL,
+  scopes TEXT NOT NULL DEFAULT '{"read":true,"write":false}',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'unknown',
+  last_check_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connector_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  connector_id TEXT NOT NULL,
+  kind TEXT,
+  operation TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  ms INTEGER NOT NULL DEFAULT 0,
+  request_id TEXT,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS ssh_hosts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 22,
+  username TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'password',
+  credential_encrypted TEXT NOT NULL,
+  forwards TEXT NOT NULL DEFAULT '[]',
+  tags TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'unknown',
+  last_check_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nodes (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT,
+  token_encrypted TEXT,
+  capabilities TEXT NOT NULL DEFAULT '{}',
+  weight REAL NOT NULL DEFAULT 1,
+  max_concurrency INTEGER NOT NULL DEFAULT 2,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'online',
+  last_seen TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  id TEXT PRIMARY KEY,
+  ts TEXT NOT NULL,
+  source TEXT NOT NULL,
+  level TEXT NOT NULL DEFAULT 'warn',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  task_id TEXT,
+  meta TEXT NOT NULL DEFAULT '{}',
+  resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS budget_rules (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL DEFAULT 'global',
+  scope_id TEXT NOT NULL DEFAULT '',
+  window TEXT NOT NULL DEFAULT 'month',
+  limit_usd REAL NOT NULL,
+  thresholds TEXT NOT NULL DEFAULT '[80,100]',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_fired TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(scope, scope_id, window)
+);
+CREATE TABLE IF NOT EXISTS terminal_logs (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  target TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  exit_code INTEGER,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  log TEXT NOT NULL DEFAULT ''
 );
 `,
   },

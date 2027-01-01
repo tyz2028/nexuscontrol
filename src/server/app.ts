@@ -37,6 +37,16 @@ import { Ingress } from './ingress.js';
 import { Router, Ctx, HttpError, readBody } from './http.js';
 import { nowIso, parseJson, uuid } from './util.js';
 import { sha256Hex } from './crypto.js';
+import { PluginService, PluginSecurityMode } from './plugins.js';
+import { TunnelService } from './tunnel.js';
+import { SshService } from './ssh.js';
+import { NodeService } from './nodes.js';
+import { ConnectorService } from './connectors.js';
+import { AlertService, BudgetService } from './alerts.js';
+import { RetentionService } from './retention.js';
+import { BackupTargetService } from './backup-targets.js';
+import { TerminalService } from './terminal.js';
+import { collectDiagnostics } from './diagnostics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -85,6 +95,17 @@ export interface App {
   scheduler: SchedulerService;
   checkins: CheckinService;
   ingress: Ingress;
+  plugins: PluginService;
+  tunnel: TunnelService;
+  ssh: SshService;
+  nodes: NodeService;
+  connectors: ConnectorService;
+  alerts: AlertService;
+  budget: BudgetService;
+  retention: RetentionService;
+  backupTargets: BackupTargetService;
+  terminal: TerminalService;
+  startedAt: number;
   vault: Map<number, VaultEntry>;
   server: http.Server;
   port: () => number;
@@ -116,6 +137,17 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   const scheduler = new SchedulerService(db, tasks, orchestrator, notifier, bus);
   const checkins = new CheckinService(db);
   const ingress = new Ingress(cfg);
+  const plugins = new PluginService(db, cfg);
+  const tunnel = new TunnelService(db, cfg, bus, faults, () => app.port());
+  const ssh = new SshService(db);
+  const nodes = new NodeService(db);
+  const connectors = new ConnectorService(db);
+  const alerts = new AlertService(db, notifier);
+  const budget = new BudgetService(db, alerts);
+  const retention = new RetentionService(db, cfg, backup);
+  const backupTargets = new BackupTargetService(db, cfg);
+  const startedAt = Date.now();
+  const terminal = new TerminalService(db, cfg, bus, (token) => auth.validate(token));
   const vault = new Map<number, VaultEntry>();
 
   // ---- 初始化：渠道注册、种子数据、崩溃恢复 ----
@@ -127,8 +159,30 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     if (!res.ok) throw new Error(`webhook 返回 HTTP ${res.status}`);
   });
   notifier.registerChannel('email');
-  notifier.registerChannel('telegram');
-  notifier.registerChannel('feishu');
+  notifier.registerChannel('telegram', async (payload, meta) => {
+    const token = String(meta.token ?? db.get('notify_telegram_token') ?? '');
+    const chat = String(meta.chatId ?? db.get('notify_telegram_chat') ?? '');
+    if (!token || !chat) throw new Error('未配置 Telegram Bot Token 或 Chat ID');
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text: `[${payload.level}] ${payload.title}\n${payload.body}` }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`Telegram 返回 HTTP ${res.status}`);
+  });
+  notifier.registerChannel('feishu', async (payload, meta) => {
+    const url = String(meta.url ?? db.get('notify_feishu_webhook') ?? '');
+    if (!url) throw new Error('未配置飞书机器人 Webhook');
+    if (!/^https:\/\//.test(url)) throw new Error('飞书 Webhook 必须为 HTTPS');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ msg_type: 'text', content: { text: `[${payload.level}] ${payload.title}\n${payload.body}` } }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`飞书返回 HTTP ${res.status}`);
+  });
   notifier.start();
 
   await ui.seed();
@@ -171,6 +225,17 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     scheduler,
     checkins,
     ingress,
+    plugins,
+    tunnel,
+    ssh,
+    nodes,
+    connectors,
+    alerts,
+    budget,
+    retention,
+    backupTargets,
+    terminal,
+    startedAt,
     vault,
     server: undefined as unknown as http.Server,
     port: () => 0,
@@ -627,8 +692,9 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   router.add('POST', '/api/backups', 'api', async (ctx) => {
     requireAuth(ctx);
     const rec = await backup.create('manual', ctx.json?.note ? String(ctx.json.note) : undefined);
+    const targets = rec.ok ? await backupTargets.distribute(rec) : [];
     await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'backup.create', resource: rec.id, ip: ctx.ip, meta: { size: rec.size, ok: rec.ok } });
-    ctx.jsonRes(201, { backup: rec });
+    ctx.jsonRes(201, { backup: rec, targets });
   });
 
   router.add('POST', '/api/backups/restore', 'api', async (ctx) => {
@@ -654,6 +720,9 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
       timezone: db.get('user_timezone') || 'Asia/Shanghai',
       webhookSecret: db.get('webhook_secret') || '',
       webhookUrl: db.get('webhook_url') || '',
+      notifyTelegramChat: db.get('notify_telegram_chat') || '',
+      notifyTelegramTokenSet: Boolean(db.get('notify_telegram_token')),
+      notifyFeishuWebhook: db.get('notify_feishu_webhook') || '',
       dataDir: cfg.dataDir,
       mode: cfg.mode,
       bind: cfg.bind,
@@ -675,6 +744,14 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
       await db.set('user_timezone', tz);
     }
     if (ctx.json?.webhookUrl !== undefined) await db.set('webhook_url', String(ctx.json.webhookUrl));
+    if (ctx.json?.notifyTelegramChat !== undefined) await db.set('notify_telegram_chat', String(ctx.json.notifyTelegramChat));
+    if (ctx.json?.notifyTelegramToken !== undefined && String(ctx.json.notifyTelegramToken) !== '') await db.set('notify_telegram_token', String(ctx.json.notifyTelegramToken));
+    if (ctx.json?.clearTelegramToken) await db.set('notify_telegram_token', '');
+    if (ctx.json?.notifyFeishuWebhook !== undefined) {
+      const url = String(ctx.json.notifyFeishuWebhook);
+      if (url && !/^https:\/\//.test(url)) throw new HttpError(400, 'BAD_WEBHOOK', '飞书 Webhook 必须为 HTTPS 地址');
+      await db.set('notify_feishu_webhook', url);
+    }
     ctx.jsonRes(200, { ok: true });
   });
 
@@ -830,10 +907,452 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
     ctx.state.hijacked = true;
   });
 
+
+  // ---------------- 插件运行时 / Skills / 市场（阶段 7 / 14） ----------------
+  router.add('GET', '/api/plugins', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, {
+      items: plugins.list(),
+      mode: plugins.mode(),
+      pendingApprovals: plugins.pendingCount(),
+      registryUrl: cfg.pluginRegistryUrl,
+      calls: plugins.recentCalls(20),
+    });
+  });
+
+  router.add('PUT', '/api/plugins/security', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const mode = String(ctx.json?.mode ?? '') as PluginSecurityMode;
+    await plugins.setMode(mode);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'plugins.security_mode', resource: mode, ip: ctx.ip });
+    ctx.jsonRes(200, { mode: plugins.mode() });
+  });
+
+  router.add('GET', '/api/plugins/registry', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const reg = await plugins.fetchRegistry(ctx.query.get('refresh') === '1');
+    ctx.jsonRes(200, { ...reg, installed: plugins.list().map((p) => ({ id: p.id, version: p.version })) });
+  });
+
+  router.add('POST', '/api/plugins/install', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      let plugin;
+      if (ctx.json?.dir) {
+        const dir = path.resolve(String(ctx.json.dir));
+        const devRoot = path.join(cfg.dataDir, 'plugin-dev');
+        if (plugins.mode() !== 'developer' && !dir.startsWith(devRoot)) {
+          throw new HttpError(403, 'LOCAL_INSTALL_FORBIDDEN', '本地目录安装仅限数据目录 plugin-dev 下或开发者模式');
+        }
+        plugin = await plugins.installFromDir(dir, { source: 'local' });
+      } else if (ctx.json?.id) {
+        plugin = await plugins.installFromRegistry(String(ctx.json.id), ctx.json.version ? String(ctx.json.version) : undefined);
+      } else {
+        throw new HttpError(400, 'BAD_REQUEST', '需要 id（市场安装）或 dir（本地目录）');
+      }
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'plugin.install', resource: String(ctx.json?.id ?? ctx.json?.dir), ip: ctx.ip, meta: { version: plugin?.version, signed: plugin?.signed } });
+      ctx.jsonRes(201, { plugin });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'PLUGIN_INSTALL_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/plugins/:id/enable', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const plugin = await plugins.enable(ctx.params.id, Boolean(ctx.json?.enabled));
+    ctx.jsonRes(200, { plugin });
+  });
+
+  router.add('DELETE', '/api/plugins/:id/grants/:permission', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await plugins.revokeGrant(ctx.params.id, ctx.params.permission);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/plugins/:id/call', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const result = await plugins.call(ctx.params.id, String(ctx.json?.tool ?? 'default'), ctx.json?.input ?? {}, { requestId: ctx.requestId });
+    ctx.jsonRes('ok' in result && result.ok ? 200 : 202, { result });
+  });
+
+  router.add('DELETE', '/api/plugins/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await plugins.remove(ctx.params.id);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'plugin.remove', resource: ctx.params.id, ip: ctx.ip });
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('GET', '/api/plugins/approvals', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: plugins.listApprovals(100) });
+  });
+
+  router.add('POST', '/api/plugins/approvals/:id/approve', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const res = await plugins.decideApproval(ctx.params.id, true, `user:${a.userId}`);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'plugin.approval.approve', resource: ctx.params.id, ip: ctx.ip, outcome: 'ok' });
+    ctx.jsonRes(200, res);
+  });
+
+  router.add('POST', '/api/plugins/approvals/:id/deny', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const res = await plugins.decideApproval(ctx.params.id, false, `user:${a.userId}`);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'plugin.approval.deny', resource: ctx.params.id, ip: ctx.ip, outcome: 'denied' });
+    ctx.jsonRes(200, res);
+  });
+
+  router.add('GET', '/api/skills', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: plugins.skills() });
+  });
+
+  // ---------------- cloudflared 免登录隧道 ----------------
+  router.add('GET', '/api/tunnel/status', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { tunnel: tunnel.status(), logs: tunnel.logs(), autostart: cfg.tunnelAutostart });
+  });
+
+  router.add('POST', '/api/tunnel/install', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const binary = await tunnel.installBinary();
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'tunnel.install', resource: binary, ip: ctx.ip });
+      ctx.jsonRes(200, { tunnel: tunnel.status(), binary });
+    } catch (err) {
+      throw new HttpError(502, 'TUNNEL_INSTALL_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/tunnel/start', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const status = await tunnel.start({ autoInstall: ctx.json?.autoInstall !== false });
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'tunnel.start', resource: status.url ?? 'pending', ip: ctx.ip });
+      ctx.jsonRes(200, { tunnel: status });
+    } catch (err) {
+      throw new HttpError(502, 'TUNNEL_START_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/tunnel/stop', 'api', async (ctx) => {
+    requireAuth(ctx);
+    tunnel.stop();
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'tunnel.stop', ip: ctx.ip });
+    ctx.jsonRes(200, { tunnel: tunnel.status() });
+  });
+
+  // ---------------- SSH 主机与转发（阶段 4） ----------------
+  router.add('GET', '/api/ssh/hosts', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { hosts: ssh.list(), forwards: ssh.forwards() });
+  });
+
+  router.add('POST', '/api/ssh/hosts', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const host = await ssh.save(ctx.json ?? {}, v.dek, v.keyVersion);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'ssh.host.save', resource: host.id, ip: ctx.ip });
+      ctx.jsonRes(201, { host });
+    } catch (err) {
+      throw new HttpError(400, 'SSH_HOST_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/ssh/hosts/:id', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    requireVault(a.userId);
+    await ssh.remove(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/ssh/hosts/:id/test', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const result = await ssh.test(ctx.params.id, v.dek);
+      ctx.jsonRes(200, { result });
+    } catch (err) {
+      throw new HttpError(400, 'SSH_TEST_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/ssh/hosts/:id/exec', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const result = await ssh.exec(ctx.params.id, v.dek, String(ctx.json?.command ?? ''));
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'ssh.exec', resource: ctx.params.id, ip: ctx.ip, meta: { command: String(ctx.json?.command ?? '').slice(0, 200), code: result.code } });
+      ctx.jsonRes(200, { result });
+    } catch (err) {
+      throw new HttpError(400, 'SSH_EXEC_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/ssh/hosts/:id/forwards', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const forward = await ssh.startForward(ctx.params.id, v.dek, {
+        localPort: Number(ctx.json?.localPort ?? 0) || undefined,
+        remoteHost: String(ctx.json?.remoteHost ?? ''),
+        remotePort: Number(ctx.json?.remotePort),
+      });
+      ctx.jsonRes(201, { forward });
+    } catch (err) {
+      throw new HttpError(400, 'SSH_FORWARD_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/ssh/forwards/:id', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { ok: ssh.stopForward(ctx.params.id) });
+  });
+
+  // ---------------- 节点管理 ----------------
+  router.add('GET', '/api/nodes', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: nodes.list() });
+  });
+
+  router.add('POST', '/api/nodes', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const node = await nodes.save(ctx.json ?? {}, v.dek, v.keyVersion);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'node.save', resource: node.id, ip: ctx.ip });
+      ctx.jsonRes(201, { node });
+    } catch (err) {
+      throw new HttpError(400, 'NODE_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/nodes/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await nodes.remove(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/nodes/:id/check', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const result = await nodes.check(ctx.params.id, v.dek);
+      ctx.jsonRes(200, { result });
+    } catch (err) {
+      throw new HttpError(400, 'NODE_CHECK_FAILED', (err as Error).message);
+    }
+  });
+
+  // ---------------- 连接器 ----------------
+  router.add('GET', '/api/connectors', 'api', (ctx) => {
+    const a = requireAuth(ctx);
+    const v = vault.get(a.userId);
+    ctx.jsonRes(200, { items: connectors.list(v?.dek), calls: connectors.recentCalls(30) });
+  });
+
+  router.add('POST', '/api/connectors', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const connector = await connectors.save(ctx.json ?? {}, v.dek, v.keyVersion);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'connector.save', resource: connector.id, ip: ctx.ip });
+      ctx.jsonRes(201, { connector });
+    } catch (err) {
+      throw new HttpError(400, 'CONNECTOR_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/connectors/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await connectors.remove(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/connectors/:id/test', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const result = await connectors.test(ctx.params.id, v.dek, ctx.requestId);
+      ctx.jsonRes(200, { result });
+    } catch (err) {
+      throw new HttpError(502, 'CONNECTOR_TEST_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/connectors/:id/call', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    try {
+      const result = await connectors.call(ctx.params.id, v.dek, ctx.json ?? {}, ctx.requestId);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'connector.call', resource: ctx.params.id, ip: ctx.ip, meta: { method: ctx.json?.method ?? 'GET' } });
+      ctx.jsonRes(200, { result });
+    } catch (err) {
+      throw new HttpError(502, 'CONNECTOR_CALL_FAILED', (err as Error).message);
+    }
+  });
+
+  // ---------------- 告警与预算 ----------------
+  router.add('GET', '/api/alerts', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: alerts.list(Number(ctx.query.get('limit') || 100), ctx.query.get('status') || undefined), open: alerts.openCount() });
+  });
+
+  router.add('POST', '/api/alerts', 'api', async (ctx) => {
+    requireAuth(ctx);
+    if (!ctx.json?.title) throw new HttpError(400, 'BAD_REQUEST', '缺少告警标题');
+    const alert = await alerts.create({ source: String(ctx.json.source ?? 'manual'), level: ctx.json.level, title: String(ctx.json.title), body: String(ctx.json.body ?? ''), notify: ctx.json.notify !== false });
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'alert.create', resource: alert.id, ip: ctx.ip });
+    ctx.jsonRes(201, { alert });
+  });
+
+  router.add('POST', '/api/alerts/:id/ack', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      ctx.jsonRes(200, { alert: await alerts.setStatus(ctx.params.id, 'ack') });
+    } catch (err) {
+      throw new HttpError(404, 'ALERT_NOT_FOUND', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/alerts/:id/resolve', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      ctx.jsonRes(200, { alert: await alerts.setStatus(ctx.params.id, 'resolved') });
+    } catch (err) {
+      throw new HttpError(404, 'ALERT_NOT_FOUND', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/budgets', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { rules: budget.summary() });
+  });
+
+  router.add('POST', '/api/budgets', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const rule = await budget.saveRule(ctx.json ?? {});
+      ctx.jsonRes(201, { rule });
+    } catch (err) {
+      throw new HttpError(400, 'BUDGET_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/budgets/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await budget.removeRule(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/budgets/evaluate', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, await budget.evaluate());
+  });
+
+  // ---------------- 保留策略与多目标备份 ----------------
+  router.add('GET', '/api/retention', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { policy: retention.policy(), lastRun: db.get('retention_last_run') ?? null });
+  });
+
+  router.add('PUT', '/api/retention', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const policy = await retention.setPolicy(ctx.json ?? {});
+      ctx.jsonRes(200, { policy });
+    } catch (err) {
+      throw new HttpError(400, 'RETENTION_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/retention/run', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const report = await retention.run();
+    await db.set('retention_last_run', report.ranAt);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'retention.run', ip: ctx.ip, meta: report.deleted });
+    ctx.jsonRes(200, { report });
+  });
+
+  router.add('GET', '/api/backup-targets', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { targets: backupTargets.list() });
+  });
+
+  router.add('POST', '/api/backup-targets', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const target = await backupTargets.save(ctx.json ?? {});
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'backup_target.save', resource: target.id, ip: ctx.ip });
+      ctx.jsonRes(201, { target: backupTargets.list().find((t) => t.id === target.id) });
+    } catch (err) {
+      throw new HttpError(400, 'BACKUP_TARGET_INVALID', (err as Error).message);
+    }
+  });
+
+  router.add('DELETE', '/api/backup-targets/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await backupTargets.remove(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/backup-targets/:id/test', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      ctx.jsonRes(200, { result: await backupTargets.test(ctx.params.id) });
+    } catch (err) {
+      throw new HttpError(400, 'BACKUP_TARGET_TEST_FAILED', (err as Error).message);
+    }
+  });
+
+  // ---------------- 终端日志与诊断 ----------------
+  router.add('GET', '/api/terminal/logs', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: terminal.logs(50), active: terminal.activeCount() });
+  });
+
+  router.add('GET', '/api/terminal/logs/:id', 'api', (ctx) => {
+    requireAuth(ctx);
+    const log = terminal.logDetail(ctx.params.id);
+    if (!log) throw new HttpError(404, 'NOT_FOUND', '终端日志不存在');
+    ctx.jsonRes(200, { log });
+  });
+
+  router.add('GET', '/api/diagnostics', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const dead = await notifier.deadLetters(1);
+    const report = collectDiagnostics({
+      version: SERVICE_VERSION,
+      cfg,
+      db,
+      tunnel,
+      startedAt,
+      extra: {
+        plugins: plugins.list().length,
+        enabledPlugins: plugins.list().filter((p) => p.enabled).length,
+        jobs: scheduler.listJobs().length,
+        deadLetters: dead.length,
+      },
+    });
+    ctx.jsonRes(200, { diagnostics: report });
+  });
+
   // ---------------- 静态资源 ----------------
   router.add('GET', '/', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
   router.add('GET', '/device', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
   router.add('GET', '/assets/:file', 'static', (ctx) => serveStatic(ctx, webDir, path.join('assets', ctx.params.file)));
+  router.add('GET', '/manifest.webmanifest', 'static', (ctx) => serveStatic(ctx, webDir, 'manifest.webmanifest'));
+  router.add('GET', '/icons/:file', 'static', (ctx) => serveStatic(ctx, webDir, path.join('icons', ctx.params.file)));
+  router.add('GET', '/sw.js', 'static', (ctx) => {
+    const full = path.join(webDir, 'sw.js');
+    if (!fs.existsSync(full)) throw new HttpError(404, 'NOT_FOUND', '资源不存在');
+    ctx.send(200, fs.readFileSync(full), {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-cache',
+      'service-worker-allowed': '/',
+    });
+  });
 
   // ---------------- HTTP 服务器 ----------------
   const server = http.createServer(async (req, res) => {
@@ -948,6 +1467,25 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   server.headersTimeout = 60_000;
 
   app.server = server;
+  terminal.attach(server);
+
+  let housekeeping: NodeJS.Timeout | undefined;
+  const runHousekeeping = async () => {
+    try {
+      await budget.evaluate();
+    } catch {
+      /* 预算评估失败不影响主流程 */
+    }
+    try {
+      const last = db.get('retention_last_run');
+      if (!last || Date.now() - new Date(last).getTime() > 6 * 3600_000) {
+        const report = await retention.run();
+        await db.set('retention_last_run', report.ranAt);
+      }
+    } catch {
+      /* 清理失败不影响主流程 */
+    }
+  };
 
   app.start = () =>
     new Promise((resolve, reject) => {
@@ -961,6 +1499,13 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
       server.listen(cfg.port, cfg.bind, () => {
         const addr = server.address();
         const port = typeof addr === 'object' && addr ? addr.port : cfg.port;
+        if (!housekeeping) {
+          housekeeping = setInterval(() => void runHousekeeping(), 60_000);
+          housekeeping.unref?.();
+        }
+        if (cfg.tunnelAutostart) {
+          setTimeout(() => void tunnel.autoStart(), 20).unref?.();
+        }
         resolve({ port, url: `http://${cfg.bind === '0.0.0.0' ? '127.0.0.1' : cfg.bind}:${port}` });
       });
     });
@@ -971,8 +1516,12 @@ export async function createApp(options: AppOptions = {}): Promise<App> {
   };
 
   app.close = async () => {
+    if (housekeeping) clearInterval(housekeeping);
     notifier.stop();
     scheduler.stop();
+    tunnel.stop();
+    ssh.closeAll();
+    terminal.closeAll();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
       // 关闭所有 SSE 长连接，避免 close 挂起
@@ -1009,10 +1558,12 @@ function serveStatic(ctx: Ctx, webDir: string, rel: string): void {
     webp: 'image/webp',
     json: 'application/json; charset=utf-8',
     ico: 'image/x-icon',
+    webmanifest: 'application/manifest+json; charset=utf-8',
+    woff2: 'font/woff2',
   };
   const headers: Record<string, string> = { 'content-type': mime[ext] ?? 'application/octet-stream', 'cache-control': ext === 'html' ? 'no-cache' : 'public, max-age=60' };
   if (ext === 'html') {
-    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'";
+    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; worker-src 'self'";
   }
   ctx.send(200, fs.readFileSync(full), headers);
 }

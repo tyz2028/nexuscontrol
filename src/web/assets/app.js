@@ -27,6 +27,7 @@ const I18N = {
   zh: {
     'nav.overview': '总览', 'nav.tasks': '任务与 Agent', 'nav.models': '模型与协议', 'nav.checkins': '福利聚合',
     'nav.monitor': '监控与定时', 'nav.appearance': '外观中心', 'nav.settings': '设置与安全',
+    'nav.plugins': '插件与技能', 'nav.infra': '基础设施', 'nav.ops': '运维与诊断',
     'login.title': '登录', 'login.password': '主密码', 'login.button': '解锁控制台', 'login.recover': '忘记主密码？使用恢复密钥',
     'common.logout': '退出', 'common.save': '保存', 'common.cancel': '取消', 'common.refresh': '刷新',
     'mood.idle': '空闲', 'mood.working': '执行中', 'mood.thinking': '等待审批', 'mood.error': '异常', 'mood.success': '任务完成',
@@ -34,6 +35,7 @@ const I18N = {
   en: {
     'nav.overview': 'Overview', 'nav.tasks': 'Tasks & Agents', 'nav.models': 'Models & Protocols', 'nav.checkins': 'Check-ins',
     'nav.monitor': 'Monitor & Jobs', 'nav.appearance': 'Appearance', 'nav.settings': 'Settings & Security',
+    'nav.plugins': 'Plugins & Skills', 'nav.infra': 'Infrastructure', 'nav.ops': 'Ops & Diagnostics',
     'login.title': 'Sign in', 'login.password': 'Master password', 'login.button': 'Unlock console', 'login.recover': 'Forgot password? Use recovery key',
     'common.logout': 'Log out', 'common.save': 'Save', 'common.cancel': 'Cancel', 'common.refresh': 'Refresh',
     'mood.idle': 'Idle', 'mood.working': 'Working', 'mood.thinking': 'Awaiting approval', 'mood.error': 'Error', 'mood.success': 'Done',
@@ -49,8 +51,11 @@ const ICONS = {
   monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>',
   appearance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/><path d="M8.5 15c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+  plugins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4a2 2 0 114 0v2h3a2 2 0 012 2v3h-2a2 2 0 100 4h2v3a2 2 0 01-2 2h-3v-2a2 2 0 10-4 0v2H7a2 2 0 01-2-2v-3h2a2 2 0 100-4H5V8a2 2 0 012-2h3V4z"/></svg>',
+  infra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>',
+  ops: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9L12 3z"/><path d="M12 8v5"/><circle cx="12" cy="16" r=".8" fill="currentColor"/></svg>',
 };
-const NAV = ['overview', 'tasks', 'models', 'checkins', 'monitor', 'appearance', 'settings'];
+const NAV = ['overview', 'tasks', 'models', 'checkins', 'plugins', 'infra', 'ops', 'monitor', 'appearance', 'settings'];
 
 /* ---------------- 基础工具 ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -163,6 +168,43 @@ function applyPublic() {
   else html.style.setProperty('--density', '1');
 }
 
+/* ---------------- Web 终端 ---------------- */
+function termAppend(text) {
+  S.termBuffer = (S.termBuffer || '') + text;
+  if (S.termBuffer.length > 200000) S.termBuffer = S.termBuffer.slice(-200000);
+  const out = $('#terminal-output');
+  if (out) {
+    out.textContent = S.termBuffer;
+    out.scrollTop = out.scrollHeight;
+  }
+}
+function connectTerminal() {
+  if (S.term && (S.term.readyState === 0 || S.term.readyState === 1)) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/terminal`);
+  S.term = ws;
+  const pill = $('#terminal-status');
+  ws.onopen = () => {
+    if (pill) { pill.textContent = '已连接'; pill.className = 'pill ok'; }
+    ws.send(JSON.stringify({ type: 'start' }));
+  };
+  ws.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === 'output') termAppend(m.data);
+    else if (m.type === 'ready') termAppend(`[已连接 ${m.shell} · ${m.cwd} · ${m.mode} 模式]\n`);
+    else if (m.type === 'exit') {
+      termAppend(`\n[进程退出 code=${m.code ?? '—'}${m.reason ? ' · ' + m.reason : ''}]\n`);
+      if (pill) { pill.textContent = '已断开'; pill.className = 'pill'; }
+    } else if (m.type === 'hello') { /* 等待连接 */ }
+    else if (m.type === 'error') { termAppend(`[错误] ${m.message}\n`); }
+  };
+  ws.onclose = () => {
+    if (pill) { pill.textContent = '未连接'; pill.className = 'pill'; }
+  };
+  ws.onerror = () => toast('终端连接失败（请确认已登录且同源）', 'err');
+}
+
 /* ---------------- 启动 ---------------- */
 async function boot() {
   try {
@@ -177,7 +219,7 @@ async function boot() {
         S.loaded.tasks = true;
         S.gate = null;
         connectSSE();
-        await go('overview');
+        await go(initialView());
         return;
       } catch {
         S.gate = 'login';
@@ -298,6 +340,9 @@ function viewHTML() {
     case 'tasks': return viewTasks();
     case 'models': return viewModels();
     case 'checkins': return viewCheckins();
+    case 'plugins': return viewPlugins();
+    case 'infra': return viewInfra();
+    case 'ops': return viewOps();
     case 'monitor': return viewMonitor();
     case 'appearance': return viewAppearance();
     case 'settings': return viewSettings();
@@ -686,6 +731,333 @@ function viewSettings() {
     </div>`;
 }
 
+
+function pillClass(status) {
+  const s = String(status || '').toLowerCase();
+  if (['ok', 'online', 'running', 'delivered', 'installed', 'approved', 'resolved'].includes(s)) return 'ok';
+  if (['warn', 'pending', 'rolling', 'starting', 'retrying', 'unknown', 'ack', 'unsigned'].includes(s)) return 'warn';
+  if (['error', 'offline', 'failed', 'dead', 'denied', 'disabled', 'denied'].includes(s)) return 'err';
+  return 'accent';
+}
+
+/* ---------------- 插件与技能 ---------------- */
+function viewPlugins() {
+  const p = S.data.plugins;
+  if (!p) return loadingCard();
+  const items = p.items || [];
+  const reg = S.data.registry || { plugins: [], verified: false };
+  const approvals = S.data.approvals?.items || [];
+  const pending = approvals.filter((a) => a.status === 'pending');
+  const skills = S.data.skills?.items || [];
+  const mode = p.mode;
+  return `
+  <div class="grid two">
+    <div class="card">
+      <h2>插件运行时</h2>
+      <p class="muted small">插件在独立子进程中运行（Node 权限模型 + vm 沙箱），只能通过受控 ctx 访问能力；声明权限的插件调用前需要你的审批。</p>
+      <div class="row" style="margin-top:12px">
+        <span class="muted small">安全模式</span>
+        ${['strict', 'balanced', 'developer'].map((m) => `<button class="small ${mode === m ? '' : 'ghost'}" data-action="plugin-mode" data-mode="${m}">${m === 'strict' ? '严格' : m === 'balanced' ? '平衡' : '开发者'}</button>`).join('')}
+      </div>
+      <p class="muted small" style="margin-top:10px">${mode === 'strict' ? '严格：仅允许已签名插件，安装后手动启用。' : mode === 'balanced' ? '平衡：仅允许已签名插件（本地 plugin-dev 例外），无权限插件自动启用。' : '开发者：允许未签名插件，权限仍需审批。'}</p>
+    </div>
+    <div class="card">
+      <h2>快速调用</h2>
+      <form data-form="plugin-call" class="col">
+        <div class="row">
+          <select name="id" required class="grow">${items.map((i) => `<option value="${esc(i.id)}">${esc(i.name)} @${esc(i.version)}</option>`).join('') || '<option value="">暂无已安装插件</option>'}</select>
+          <input name="tool" placeholder="工具名" value="default" style="max-width:130px"/>
+        </div>
+        <input name="input" placeholder='输入 JSON，例如 {"msg":"hi"}' value="{}"/>
+        <button class="small">调用插件</button>
+      </form>
+      <p class="muted small" style="margin-top:8px">本地开发：把插件目录放到数据目录 <code>plugin-dev/</code> 下，再在下方填写绝对路径安装。</p>
+    </div>
+  </div>
+
+  ${pending.length ? `<div class="card">
+    <h2>待审批请求 <span class="pill warn">${pending.length}</span></h2>
+    <div class="col">${pending.map((a) => `
+      <div class="list-item">
+        <div class="row between">
+          <div><b>${esc(a.plugin_id)}</b> 申请权限 <span class="pill accent">${esc(a.permission)}</span></div>
+          <div class="row">
+            <button class="small" data-action="plugin-approve" data-id="${esc(a.id)}">批准</button>
+            <button class="small ghost" data-action="plugin-deny" data-id="${esc(a.id)}">拒绝</button>
+          </div>
+        </div>
+        <pre class="code-block">${esc(JSON.stringify(a.params, null, 2))}</pre>
+      </div>`).join('')}</div>
+  </div>` : ''}
+
+  <div class="card">
+    <div class="row between"><h2>已安装插件 <span class="pill">${items.length}</span></h2><button class="ghost small" data-action="refresh">刷新</button></div>
+    ${items.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>插件</th><th>版本</th><th>状态</th><th>权限</th><th>签名</th><th>启用</th><th>操作</th></tr></thead>
+      <tbody>${items.map((i) => `<tr>
+        <td><b>${esc(i.name)}</b><div class="muted small mono">${esc(i.id)}</div></td>
+        <td class="mono">${esc(i.version)}</td>
+        <td><span class="pill ${pillClass(i.status)}">${esc(i.status)}</span>${i.lastError ? `<div class="muted small" style="color:var(--err)">${esc(i.lastError)}</div>` : ''}</td>
+        <td>${(i.permissions || []).map((x) => `<span class="pill accent">${esc(x)}</span>`).join(' ') || '<span class="muted small">无</span>'}</td>
+        <td>${i.signed ? `<span class="pill ok" title="${esc(i.keyId || '')}">已签名</span>` : '<span class="pill warn">未签名</span>'}</td>
+        <td><button class="small ${i.enabled ? '' : 'ghost'}" data-action="plugin-enable" data-id="${esc(i.id)}" data-enabled="${i.enabled ? '1' : '0'}">${i.enabled ? '已启用' : '已停用'}</button></td>
+        <td><button class="small ghost" data-action="plugin-remove" data-id="${esc(i.id)}">卸载</button></td>
+      </tr>`).join('')}</tbody>
+    </table></div>` : `<div class="empty">还没有安装插件。可以从下方插件市场一键安装，或安装本地 plugin-dev 目录。</div>`}
+    <form data-form="plugin-local" class="row" style="margin-top:12px">
+      <input name="dir" class="grow" placeholder="本地插件目录绝对路径（数据目录 plugin-dev/xxx）"/>
+      <button class="small ghost">安装本地插件</button>
+    </form>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <div class="row between"><h2>插件市场</h2><button class="ghost small" data-action="plugin-registry-refresh">刷新索引</button></div>
+      <p class="muted small">索引：<span class="mono">${esc(p.registryUrl || '')}</span> · ${reg.verified ? '<span class="pill ok">签名校验通过</span>' : '<span class="pill warn">未验证</span>'}</p>
+      ${reg.error ? `<div class="msg warn" style="margin-top:8px">${esc(reg.error)}</div>` : ''}
+      ${(reg.plugins || []).length ? `<div class="col" style="margin-top:10px">${reg.plugins.map((r) => {
+        const installed = (reg.installed || []).find((x) => x.id === r.id);
+        return `<div class="list-item">
+          <div class="row between">
+            <div><b>${esc(r.name)}</b> <span class="muted small">${esc(r.version)} · ${esc(r.author || '未知作者')}</span><div class="muted small">${esc(r.description || '')}</div></div>
+            <button class="small" data-action="plugin-install" data-id="${esc(r.id)}" data-version="${esc(r.version)}">${installed ? (installed.version === r.version ? '已安装' : '升级到 ' + esc(r.version)) : '安装'}</button>
+          </div>
+          <div class="muted small">权限：${(r.permissions || []).map(esc).join('、') || '无'} · 技能：${(r.skills || []).map((sk) => esc(sk.name)).join('、') || '无'}</div>
+        </div>`;
+      }).join('')}</div>` : `<div class="empty" style="margin-top:10px">市场暂不可用或暂无插件</div>`}
+    </div>
+    <div class="card">
+      <h2>Skills <span class="pill">${skills.length}</span></h2>
+      <p class="muted small">插件声明的技能会注册到全局 Skills 列表，可被任务规划引用。</p>
+      ${skills.length ? `<div class="col" style="margin-top:10px">${skills.map((sk) => `<div class="list-item">
+        <div class="row between"><b>${esc(sk.name)}</b><span class="pill">${esc(sk.version || '')}</span></div>
+        <div class="muted small">${esc(sk.manifest?.description || '')}</div>
+        <div class="muted small mono">来源：${esc(sk.source)}</div>
+      </div>`).join('')}</div>` : `<div class="empty" style="margin-top:10px">暂无技能，安装带 skills 的插件后自动出现</div>`}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>最近插件调用</h2>
+    ${(p.calls || []).length ? `<div class="table-wrap"><table><thead><tr><th>时间</th><th>插件</th><th>工具</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
+      <tbody>${p.calls.map((c) => `<tr><td class="mono small">${esc(fmtTime(c.ts))}</td><td class="mono">${esc(c.plugin_id || '—')}</td><td class="mono">${esc(c.method || '')}</td><td><span class="pill ${pillClass(c.status)}">${esc(c.status)}</span></td><td class="mono">${c.ms}ms</td><td class="small">${esc(c.error || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">暂无调用记录</div>'}
+  </div>`;
+}
+
+/* ---------------- 基础设施：隧道 / SSH / 节点 / 连接器 ---------------- */
+function viewInfra() {
+  const t = S.data.tunnel?.tunnel;
+  const ssh = S.data.ssh;
+  const nodes = S.data.nodes?.items || [];
+  const conns = S.data.connectors;
+  if (!t || !ssh || !conns) return loadingCard();
+  const tun = t;
+  return `
+  <div class="card tunnel-card">
+    <div class="row between">
+      <h2>cloudflared 免登录隧道</h2>
+      <span class="pill ${tun.state === 'running' ? 'ok' : tun.state === 'error' ? 'err' : 'warn'}">${esc(tun.state)}</span>
+    </div>
+    <p class="muted small">免登录 quick tunnel：自动下载官方 cloudflared 并把本机端口映射到临时公网地址 <span class="mono">https://*.trycloudflare.com</span>。需要以 0.0.0.0 对外监听时，使用 <span class="mono">nexuscontrol --tunnel</span>（或设置 <span class="mono">NEXUS_BIND=0.0.0.0</span> 与主密码）。</p>
+    ${tun.url ? `<div class="url-box"><a href="${esc(tun.url)}" target="_blank" rel="noopener">${esc(tun.url)}</a><button class="small ghost" data-action="copy-url" data-url="${esc(tun.url)}">复制</button></div>` : ''}
+    ${tun.error ? `<div class="msg err" style="margin-top:8px">${esc(tun.error)}</div>` : ''}
+    <dl class="kv" style="margin-top:12px">
+      <dt>监听端口</dt><dd class="mono">127.0.0.1:${tun.localPort}</dd>
+      <dt>cloudflared</dt><dd class="mono">${tun.installed ? esc(tun.binary || '已安装') : '未安装'}</dd>
+      <dt>自动启动</dt><dd>${S.data.tunnel?.autostart ? '已开启（启动时自动建隧道）' : '已关闭'}</dd>
+    </dl>
+    <div class="row" style="margin-top:12px">
+      ${!tun.installed ? `<button data-action="tunnel-install">下载内置 cloudflared</button>` : ''}
+      ${tun.state !== 'running' ? `<button data-action="tunnel-start" ${tun.starting ? 'disabled' : ''}>${tun.starting ? '启动中…' : '开启公网隧道'}</button>` : `<button class="ghost" data-action="tunnel-stop">关闭隧道</button>`}
+    </div>
+    ${S.data.tunnel?.logs?.length ? `<pre class="code-block" style="margin-top:10px">${esc(S.data.tunnel.logs.slice(-8).join('\n'))}</pre>` : ''}
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <h2>SSH 主机</h2>
+      <p class="muted small">凭证使用主密码派生的 DEK 加密存储；支持连通性测试、命令执行与本地端口转发。</p>
+      ${ssh.hosts?.length ? `<div class="col" style="margin-top:10px">${ssh.hosts.map((h) => `<div class="list-item">
+        <div class="row between">
+          <div><b>${esc(h.name)}</b> <span class="muted small mono">${esc(h.username)}@${esc(h.host)}:${h.port}</span></div>
+          <span class="pill ${pillClass(h.status)}">${esc(h.status)}</span>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button class="small ghost" data-action="ssh-test" data-id="${esc(h.id)}">测试连接</button>
+          <button class="small ghost" data-action="ssh-del" data-id="${esc(h.id)}">删除</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="ssh-cmd-${esc(h.id)}" class="grow mono" placeholder="在 ${esc(h.name)} 上执行命令，如 uname -a"/>
+          <button class="small" data-action="ssh-exec" data-id="${esc(h.id)}">执行</button>
+        </div>
+        ${S.data.sshOut?.[h.id] ? `<pre class="code-block">${esc(S.data.sshOut[h.id])}</pre>` : ''}
+      </div>`).join('')}</div>` : '<div class="empty" style="margin-top:10px">还没有 SSH 主机</div>'}
+      ${(ssh.forwards || []).length ? `<div class="col" style="margin-top:10px">${ssh.forwards.map((f) => `<div class="list-item row between"><span class="mono small">127.0.0.1:${f.localPort} → ${esc(f.remoteHost)}:${f.remotePort}</span><button class="small ghost" data-action="ssh-fwd-stop" data-id="${esc(f.id)}">停止</button></div>`).join('')}</div>` : ''}
+      <form data-form="ssh-host" class="col" style="margin-top:12px">
+        <div class="row"><input name="name" placeholder="名称" class="grow"/><input name="host" placeholder="主机地址" required class="grow"/><input name="port" placeholder="22" value="22" style="max-width:76px"/></div>
+        <div class="row"><input name="username" placeholder="用户名" required class="grow"/><select name="authType" style="max-width:130px"><option value="password">密码</option><option value="privateKey">私钥</option></select></div>
+        <textarea name="credential" rows="2" placeholder="密码或私钥（加密存储，不会回显）" required></textarea>
+        <button class="small">添加 SSH 主机</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>多节点</h2>
+      <p class="muted small">注册其他 NexusControl 实例，定时/手动探测健康状态。</p>
+      <div class="col" style="margin-top:10px">${nodes.length ? nodes.map((n) => `<div class="list-item">
+        <div class="row between"><div><b>${esc(n.name)}</b><div class="muted small mono">${esc(n.url || '未配置地址')}</div></div><span class="pill ${pillClass(n.status)}">${esc(n.status)}</span></div>
+        <div class="row" style="margin-top:6px"><button class="small ghost" data-action="node-check" data-id="${esc(n.id)}">健康检查</button><button class="small ghost" data-action="node-del" data-id="${esc(n.id)}">删除</button></div>
+      </div>`).join('') : '<div class="empty">暂无节点</div>'}</div>
+      <form data-form="node" class="col" style="margin-top:12px">
+        <div class="row"><input name="name" placeholder="节点名称" required class="grow"/><input name="url" placeholder="https://node.example.com" class="grow"/></div>
+        <input name="token" type="password" placeholder="访问令牌（可选，加密存储）"/>
+        <button class="small">添加节点</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>外部连接器</h2>
+    <p class="muted small">统一管理 GitHub / GitLab / 通用 HTTP API；配置加密存储，按读/写权限与同源策略限制调用，所有调用记入审计。</p>
+    ${(conns.items || []).length ? `<div class="grid two" style="margin-top:10px">${conns.items.map((c) => `<div class="list-item">
+      <div class="row between"><div><b>${esc(c.name)}</b> <span class="pill">${esc(c.kind)}</span></div><span class="pill ${pillClass(c.status)}">${esc(c.status)}</span></div>
+      <div class="muted small mono">${esc(c.baseUrl || '')} · 读 ${c.scopes?.read ? '✓' : '✗'} / 写 ${c.scopes?.write ? '✓' : '✗'}</div>
+      <div class="row" style="margin-top:6px">
+        <input id="conn-path-${esc(c.id)}" class="grow mono" placeholder="请求路径，例如 /user 或 /repos/owner/repo"/>
+        <button class="small ghost" data-action="conn-test" data-id="${esc(c.id)}">测试</button>
+        <button class="small" data-action="conn-call" data-id="${esc(c.id)}">GET</button>
+        <button class="small ghost" data-action="conn-del" data-id="${esc(c.id)}">删除</button>
+      </div>
+      ${S.data.connOut?.[c.id] ? `<pre class="code-block">${esc(S.data.connOut[c.id])}</pre>` : ''}
+    </div>`).join('')}</div>` : '<div class="empty" style="margin-top:10px">暂无连接器</div>'}
+    <form data-form="connector" class="col" style="margin-top:12px">
+      <div class="row">
+        <input name="name" placeholder="名称" required class="grow"/>
+        <select name="kind" style="max-width:130px"><option value="github">GitHub</option><option value="gitlab">GitLab</option><option value="http">通用 HTTP</option></select>
+        <select name="scope" style="max-width:120px"><option value="read">只读</option><option value="rw">读写</option></select>
+      </div>
+      <div class="row"><input name="baseUrl" placeholder="Base URL（GitHub/GitLab 可留空）" class="grow"/><input name="token" type="password" placeholder="访问令牌（可选）" class="grow"/></div>
+      <button class="small">添加连接器</button>
+    </form>
+  </div>`;
+}
+
+/* ---------------- 运维：告警 / 预算 / 保留 / 多目标备份 / 终端 / 诊断 ---------------- */
+function viewOps() {
+  const alerts = S.data.alerts?.items || [];
+  const budgets = S.data.budgets?.rules || [];
+  const retention = S.data.retention;
+  const targets = S.data.targets?.targets || [];
+  const diag = S.data.diagnostics?.diagnostics;
+  const logs = S.data.termLogs?.items || [];
+  if (!alerts || !budgets || !retention || !diag) return loadingCard();
+  return `
+  <div class="grid two">
+    <div class="card">
+      <div class="row between"><h2>告警 <span class="pill ${alerts.some((a) => a.status === 'open') ? 'warn' : 'ok'}">${alerts.filter((a) => a.status === 'open').length} 开放</span></h2><button class="ghost small" data-action="refresh">刷新</button></div>
+      ${alerts.length ? `<div class="col" style="margin-top:10px">${alerts.slice(0, 12).map((a) => `<div class="list-item">
+        <div class="row between"><div><span class="pill ${a.level === 'error' || a.level === 'critical' ? 'err' : a.level === 'warn' ? 'warn' : 'accent'}">${esc(a.level)}</span> <b>${esc(a.title)}</b></div><span class="muted small">${esc(fmtTime(a.ts))}</span></div>
+        ${a.body ? `<div class="muted small">${esc(a.body)}</div>` : ''}
+        <div class="row" style="margin-top:6px">
+          <span class="pill ${pillClass(a.status)}">${esc(a.status)}</span>
+          ${a.status === 'open' ? `<button class="small ghost" data-action="alert-ack" data-id="${esc(a.id)}">确认</button>` : ''}
+          ${a.status !== 'resolved' ? `<button class="small ghost" data-action="alert-resolve" data-id="${esc(a.id)}">解决</button>` : ''}
+        </div>
+      </div>`).join('')}</div>` : '<div class="empty" style="margin-top:10px">暂无告警</div>'}
+    </div>
+
+    <div class="card">
+      <h2>预算与预警</h2>
+      <p class="muted small">按全局 / Agent / 供应商统计当前周期花费；跨过阈值时生成告警并联动通知（阈值幂等，不重复触发）。</p>
+      <div class="col" style="margin-top:10px">${budgets.length ? budgets.map((b) => `<div class="list-item">
+        <div class="row between"><b>${esc(b.scope)}${b.scopeId ? ':' + esc(b.scopeId) : ''}</b><span class="muted small">$${Number(b.spentUsd).toFixed(4)} / $${b.limitUsd} · ${b.window === 'month' ? '本月' : '今日'}</span></div>
+        <div class="bar"><span style="width:${Math.min(100, b.percent)}%; background:${b.percent >= 100 ? 'var(--err)' : b.percent >= 80 ? 'var(--warn)' : 'var(--accent)'}"></span></div>
+        <div class="row between" style="margin-top:6px"><span class="muted small">${b.percent}% · 阈值 ${(b.thresholds || []).join('/')}%</span><button class="small ghost" data-action="budget-del" data-id="${esc(b.id)}">删除</button></div>
+      </div>`).join('') : '<div class="empty">暂无预算规则</div>'}</div>
+      <form data-form="budget" class="col" style="margin-top:12px">
+        <div class="row">
+          <select name="scope" style="max-width:120px"><option value="global">全局</option><option value="agent">Agent</option><option value="provider">供应商</option></select>
+          <input name="scopeId" placeholder="范围 ID（全局留空）" class="grow"/>
+          <select name="window" style="max-width:100px"><option value="month">每月</option><option value="day">每日</option></select>
+        </div>
+        <div class="row"><input name="limitUsd" type="number" step="0.01" min="0.01" placeholder="预算上限 USD" required class="grow"/><input name="thresholds" placeholder="阈值%，如 80,100" value="80,100" class="grow"/></div>
+        <div class="row"><button class="small">添加预算规则</button><button type="button" class="small ghost" data-action="budget-eval">立即评估</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <h2>数据保留与清理</h2>
+      <form data-form="retention" class="col">
+        <div class="row"><label class="field grow">审计日志（天）<input name="auditDays" type="number" min="0" value="${retention.policy.auditDays}"/></label><label class="field grow">通知（天）<input name="notificationDays" type="number" min="0" value="${retention.policy.notificationDays}"/></label></div>
+        <div class="row"><label class="field grow">调用/终端日志（天）<input name="logsDays" type="number" min="0" value="${retention.policy.logsDays}"/></label><label class="field grow">备份保留（天）<input name="backupDays" type="number" min="0" value="${retention.policy.backupDays}"/></label></div>
+        <label class="field">最多保留备份份数<input name="backupMax" type="number" min="0" value="${retention.policy.backupMax}"/></label>
+        <div class="row"><button class="small">保存策略</button><button type="button" class="small ghost" data-action="retention-run">立即清理</button></div>
+        <p class="muted small">0 表示不限制。上次清理：${esc(retention.lastRun ? fmtTime(retention.lastRun) : '尚未运行')}（系统每 6 小时自动执行一次）。</p>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>多目标备份</h2>
+      <p class="muted small">每次备份除本地副本外，自动分发到所有启用的目标：本地目录 / WebDAV / S3 兼容对象存储（SigV4）。</p>
+      <div class="col" style="margin-top:10px">${targets.length ? targets.map((t) => `<div class="list-item">
+        <div class="row between"><div><b>${esc(t.name)}</b> <span class="pill">${esc(t.type)}</span></div><span class="pill ${t.enabled ? 'ok' : 'err'}">${t.enabled ? '启用' : '停用'}</span></div>
+        <div class="muted small mono">${esc(t.type === 'local' ? t.local?.dir : t.type === 'webdav' ? t.webdav?.url : t.s3?.endpoint + '/' + t.s3?.bucket)}</div>
+        <div class="row" style="margin-top:6px"><button class="small ghost" data-action="target-test" data-id="${esc(t.id)}">测试</button><button class="small ghost" data-action="target-del" data-id="${esc(t.id)}">删除</button></div>
+      </div>`).join('') : '<div class="empty">暂无外部备份目标</div>'}</div>
+      <form data-form="backup-target" class="col" style="margin-top:12px">
+        <div class="row"><input name="name" placeholder="目标名称" required class="grow"/><select name="type" id="target-type" style="max-width:120px"><option value="local">本地目录</option><option value="webdav">WebDAV</option><option value="s3">S3</option></select></div>
+        <input name="localDir" placeholder="本地目录路径（local）"/>
+        <div class="row"><input name="davUrl" placeholder="WebDAV URL（webdav）" class="grow"/><input name="davUser" placeholder="用户名" style="max-width:100px"/><input name="davPass" type="password" placeholder="密码" style="max-width:100px"/></div>
+        <div class="row"><input name="s3Endpoint" placeholder="S3 Endpoint（s3）" class="grow"/><input name="s3Bucket" placeholder="Bucket" style="max-width:110px"/><input name="s3Region" placeholder="Region" value="us-east-1" style="max-width:90px"/></div>
+        <div class="row"><input name="s3Key" placeholder="Access Key" class="grow"/><input name="s3Secret" type="password" placeholder="Secret Key" class="grow"/><input name="s3Prefix" placeholder="前缀" value="nexuscontrol/" style="max-width:130px"/></div>
+        <button class="small">添加备份目标</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <h2>Web 终端</h2>
+      <p class="muted small">通过已登录会话连接（/ws/terminal），默认工作目录为数据目录；当前为无 PTY 管道模式，完整交互请使用本机终端。</p>
+      <div class="row" style="margin-top:10px"><button class="small" data-action="terminal-connect">连接终端</button><button class="small ghost" data-action="terminal-close">断开</button><span id="terminal-status" class="pill">未连接</span></div>
+      <pre id="terminal-output" class="terminal">${esc(S.termBuffer || '')}</pre>
+      <form data-form="terminal-input" class="row">
+        <input name="data" id="terminal-input" class="grow mono" placeholder="输入命令后回车（管道模式）" autocomplete="off"/>
+        <button class="small">发送</button>
+      </form>
+      ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">历史终端日志（${logs.length}）</summary><div class="col" style="margin-top:8px">${logs.slice(0, 8).map((l) => `<div class="list-item"><div class="row between"><span class="mono small">${esc(l.target || l.kind)}</span><span class="muted small">${esc(fmtTime(l.started_at))} · exit ${l.exit_code ?? '—'} · ${fmtBytes(l.bytes)}</span></div></div>`).join('')}</div></details>` : ''}
+    </div>
+
+    <div class="card">
+      <h2>系统诊断</h2>
+      <div class="row between"><span class="muted small">NexusControl v${esc(diag.version)} · Node ${esc(diag.node)} · ${esc(diag.platform)}/${esc(diag.arch)}</span><button class="ghost small" data-action="refresh">重新检查</button></div>
+      <div class="col" style="margin-top:10px">${diag.checks.map((c) => `<div class="check-row">
+        <span class="pill ${c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : 'err'}">${c.status === 'ok' ? '通过' : c.status === 'warn' ? '注意' : '失败'}</span>
+        <div><b>${esc(c.label)}</b><div class="muted small">${esc(c.detail)}</div>${c.hint ? `<div class="small" style="color:var(--warn)">${esc(c.hint)}</div>` : ''}</div>
+      </div>`).join('')}</div>
+      <dl class="kv" style="margin-top:12px">
+        <dt>运行时长</dt><dd>${Math.floor(diag.uptimeSec / 60)} 分钟</dd>
+        <dt>内存</dt><dd>RSS ${diag.memory.rssMb} MiB / 堆 ${diag.memory.heapUsedMb} MiB</dd>
+        <dt>数据库</dt><dd>${diag.db.sizeMb} MiB（WAL ${diag.db.walMb} MiB，schema v${diag.db.schemaVersion}）</dd>
+        <dt>磁盘</dt><dd>可用 ${diag.disk.freeGb} GB / 共 ${diag.disk.totalGb} GB</dd>
+        <dt>cloudflared</dt><dd>${diag.cloudflared ? '已安装' : '未安装'}</dd>
+      </dl>
+      <p class="muted small" style="margin-top:10px">命令行体检：<span class="mono">nexuscontrol doctor</span></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>外部通知渠道</h2>
+    <p class="muted small">告警与预算预警会自动推送到已配置的渠道（站内 + Webhook + Telegram + 飞书）。</p>
+    <form data-form="notify-channels" class="col" style="margin-top:10px">
+      <div class="row"><input name="telegramChat" placeholder="Telegram Chat ID" value="${esc(S.data.overview?.notifyTelegramChat || '')}" class="grow"/><input name="telegramToken" type="password" placeholder="${S.data.overview?.notifyTelegramTokenSet ? 'Telegram Token 已配置（留空保持不变）' : 'Telegram Bot Token'}" class="grow"/></div>
+      <div class="row"><input name="feishuWebhook" placeholder="飞书机器人 Webhook（https://...）" value="${esc(S.data.overview?.notifyFeishuWebhook || '')}" class="grow"/><button class="small">保存通知渠道</button></div>
+    </form>
+  </div>`;
+}
+
 /* ---------------- 渲染与视图数据加载 ---------------- */
 function render() {
   const app = $('#app');
@@ -716,6 +1088,19 @@ async function refreshCurrent(silent = false) {
       S.data.providers = providers; S.data.prompts = prompts; S.data.permissions = permissions;
     } else if (v === 'checkins') {
       S.data.checkins = await api('/api/checkins');
+    } else if (v === 'plugins') {
+      const [plugins, approvals, skills, registry] = await Promise.all([
+        api('/api/plugins'), api('/api/plugins/approvals'), api('/api/skills'), api('/api/plugins/registry').catch((e) => ({ plugins: [], verified: false, error: e.message })),
+      ]);
+      S.data.plugins = plugins; S.data.approvals = approvals; S.data.skills = skills; S.data.registry = registry;
+    } else if (v === 'infra') {
+      const [tunnel, ssh, nodes, connectors] = await Promise.all([api('/api/tunnel/status'), api('/api/ssh/hosts'), api('/api/nodes'), api('/api/connectors')]);
+      S.data.tunnel = tunnel; S.data.ssh = ssh; S.data.nodes = nodes; S.data.connectors = connectors;
+    } else if (v === 'ops') {
+      const [alerts, budgets, retention, targets, diagnostics, termLogs, overview] = await Promise.all([
+        api('/api/alerts?limit=60'), api('/api/budgets'), api('/api/retention'), api('/api/backup-targets'), api('/api/diagnostics'), api('/api/terminal/logs'), api('/api/settings/overview'),
+      ]);
+      S.data.alerts = alerts; S.data.budgets = budgets; S.data.retention = retention; S.data.targets = targets; S.data.diagnostics = diagnostics; S.data.termLogs = termLogs; S.data.overview = overview;
     } else if (v === 'monitor') {
       const [metrics, jobs] = await Promise.all([api('/api/system/metrics'), api('/api/jobs')]);
       S.data.metrics = metrics; S.data.jobs = jobs;
@@ -791,6 +1176,9 @@ function connectSSE() {
       }
     } catch { /* ignore */ }
   });
+  es.addEventListener('tunnel_status', () => {
+    if (S.view === 'infra') setTimeout(() => refreshCurrent(true), 120);
+  });
   es.addEventListener('job_run', (e) => {
     try {
       const { data } = JSON.parse(e.data);
@@ -830,7 +1218,7 @@ document.addEventListener('click', async (ev) => {
         S.pendingRecovery = null;
         S.gate = null;
         connectSSE();
-        await go('overview');
+        await go(initialView());
         break;
       }
       case 'nav': { S.notifUnread = 0; await go(btn.dataset.view); break; }
@@ -978,6 +1366,204 @@ document.addEventListener('click', async (ev) => {
         await refreshCurrent(false);
         break;
       }
+      // ---- 插件 ----
+      case 'plugin-mode': {
+        await api('/api/plugins/security', { method: 'PUT', body: { mode: btn.dataset.mode } });
+        toast('插件安全模式已切换', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-enable': {
+        await api(`/api/plugins/${encodeURIComponent(btn.dataset.id)}/enable`, { method: 'POST', body: { enabled: btn.dataset.enabled !== '1' } });
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-remove': {
+        await api(`/api/plugins/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('插件已卸载', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-approve': {
+        await api(`/api/plugins/approvals/${encodeURIComponent(btn.dataset.id)}/approve`, { method: 'POST', body: {} });
+        toast('已批准该插件权限', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-deny': {
+        await api(`/api/plugins/approvals/${encodeURIComponent(btn.dataset.id)}/deny`, { method: 'POST', body: {} });
+        toast('已拒绝该插件权限', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-install': {
+        btn.disabled = true;
+        try {
+          await api('/api/plugins/install', { method: 'POST', body: { id: btn.dataset.id, version: btn.dataset.version } });
+          toast('插件已安装', 'ok');
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-registry-refresh': {
+        await api('/api/plugins/registry?refresh=1');
+        toast('插件市场索引已刷新', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      // ---- 隧道 ----
+      case 'copy-url': {
+        try { await navigator.clipboard.writeText(btn.dataset.url); toast('公网地址已复制', 'ok'); } catch { toast('复制失败，请手动复制', 'warn'); }
+        break;
+      }
+      case 'tunnel-install': {
+        btn.disabled = true;
+        toast('正在下载 cloudflared…', 'info');
+        try {
+          await api('/api/tunnel/install', { method: 'POST', body: {} });
+          toast('cloudflared 已就绪', 'ok');
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'tunnel-start': {
+        btn.disabled = true;
+        toast('正在建立免登录隧道…', 'info');
+        try {
+          const res = await api('/api/tunnel/start', { method: 'POST', body: { autoInstall: true } });
+          toast(`公网地址：${res.tunnel.url}`, 'ok', 8000);
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'tunnel-stop': {
+        await api('/api/tunnel/stop', { method: 'POST', body: {} });
+        toast('隧道已关闭', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      // ---- SSH / 节点 / 连接器 ----
+      case 'ssh-test': {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/ssh/hosts/${encodeURIComponent(btn.dataset.id)}/test`, { method: 'POST', body: {} });
+          toast(res.result.ok ? `连接成功（${res.result.ms}ms）` : `连接失败：${res.result.error || ''}`, res.result.ok ? 'ok' : 'err', 5000);
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'ssh-del': {
+        await api(`/api/ssh/hosts/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('SSH 主机已删除', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'ssh-exec': {
+        const id = btn.dataset.id;
+        const cmd = $(`#ssh-cmd-${CSS.escape(id)}`)?.value ?? '';
+        if (!cmd.trim()) throw new Error('请输入要执行的命令');
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/ssh/hosts/${encodeURIComponent(id)}/exec`, { method: 'POST', body: { command: cmd } });
+          S.data.sshOut = { ...(S.data.sshOut || {}), [id]: `$ ${cmd}\n${res.result.stdout}${res.result.stderr ? '\n[stderr]\n' + res.result.stderr : ''}\n[exit ${res.result.code ?? '—'}, ${res.result.ms}ms]` };
+          render();
+        } finally { btn.disabled = false; }
+        break;
+      }
+      case 'ssh-fwd-stop': {
+        await api(`/api/ssh/forwards/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('端口转发已停止', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'node-check': {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/nodes/${encodeURIComponent(btn.dataset.id)}/check`, { method: 'POST', body: {} });
+          toast(res.result.ok ? `节点在线（${res.result.ms}ms）` : `节点离线：${res.result.error || ''}`, res.result.ok ? 'ok' : 'warn');
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'node-del': {
+        await api(`/api/nodes/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('节点已删除', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'conn-test': {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/connectors/${encodeURIComponent(btn.dataset.id)}/test`, { method: 'POST', body: {} });
+          toast(`连接器响应 HTTP ${res.result.status}`, res.result.ok ? 'ok' : 'warn');
+        } finally { btn.disabled = false; }
+        await refreshCurrent(false);
+        break;
+      }
+      case 'conn-call': {
+        const id = btn.dataset.id;
+        const p = $(`#conn-path-${CSS.escape(id)}`)?.value || '/';
+        const res = await api(`/api/connectors/${encodeURIComponent(id)}/call`, { method: 'POST', body: { method: 'GET', path: p } });
+        S.data.connOut = { ...(S.data.connOut || {}), [id]: `GET ${p} → HTTP ${res.result.status} (${res.result.ms}ms)\n${String(res.result.body).slice(0, 3000)}` };
+        render();
+        break;
+      }
+      case 'conn-del': {
+        await api(`/api/connectors/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('连接器已删除', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      // ---- 运维 ----
+      case 'alert-ack': {
+        await api(`/api/alerts/${encodeURIComponent(btn.dataset.id)}/ack`, { method: 'POST', body: {} });
+        await refreshCurrent(false);
+        break;
+      }
+      case 'alert-resolve': {
+        await api(`/api/alerts/${encodeURIComponent(btn.dataset.id)}/resolve`, { method: 'POST', body: {} });
+        toast('告警已解决', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'budget-del': {
+        await api(`/api/budgets/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        await refreshCurrent(false);
+        break;
+      }
+      case 'budget-eval': {
+        const res = await api('/api/budgets/evaluate', { method: 'POST', body: {} });
+        toast(res.fired.length ? `触发 ${res.fired.length} 条预算预警` : '未触发新预警', res.fired.length ? 'warn' : 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'retention-run': {
+        const res = await api('/api/retention/run', { method: 'POST', body: {} });
+        toast(`清理完成：删除 ${Object.values(res.report.deleted).reduce((a, b) => a + b, 0)} 条记录、${res.report.backupsPruned} 份备份`, 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'target-test': {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/backup-targets/${encodeURIComponent(btn.dataset.id)}/test`, { method: 'POST', body: {} });
+          toast(res.result.ok ? `目标可用：${res.result.location || ''}` : `测试失败：${res.result.error || ''}`, res.result.ok ? 'ok' : 'err', 5000);
+        } finally { btn.disabled = false; }
+        break;
+      }
+      case 'target-del': {
+        await api(`/api/backup-targets/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('备份目标已删除', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'terminal-connect': { connectTerminal(); break; }
+      case 'terminal-close': {
+        if (S.term) { try { S.term.close(); } catch { /* ignore */ } S.term = null; }
+        const pill = $('#terminal-status');
+        if (pill) { pill.textContent = '未连接'; pill.className = 'pill'; }
+        break;
+      }
       case 'model-pick-test': {
         const sel = $('#model-picker');
         const opt = sel?.options[sel.selectedIndex];
@@ -1026,7 +1612,7 @@ document.addEventListener('submit', async (ev) => {
         S.notifUnread = 0;
         await loadPublic();
         connectSSE();
-        await go('overview');
+        await go(initialView());
         toast('登录成功', 'ok');
         break;
       }
@@ -1137,6 +1723,81 @@ document.addEventListener('submit', async (ev) => {
         await refreshCurrent(false);
         break;
       }
+      case 'plugin-call': {
+        let input = {};
+        try { input = data.input ? JSON.parse(data.input) : {}; } catch { throw new Error('输入必须是合法 JSON'); }
+        const res = await api(`/api/plugins/${encodeURIComponent(data.id)}/call`, { method: 'POST', body: { tool: data.tool || 'default', input } });
+        if (res.result.ok) toast(`调用成功：${JSON.stringify(res.result.result).slice(0, 220)}`, 'ok', 6000);
+        else toast(`该插件需要权限审批（${(res.result.missing || []).join(', ')}），已生成审批请求`, 'warn', 6000);
+        await refreshCurrent(false);
+        break;
+      }
+      case 'plugin-local': {
+        await api('/api/plugins/install', { method: 'POST', body: { dir: data.dir } });
+        toast('本地插件已安装', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'ssh-host': {
+        await api('/api/ssh/hosts', { method: 'POST', body: { name: data.name || `${data.username}@${data.host}`, host: data.host, port: Number(data.port || 22), username: data.username, authType: data.authType, credential: data.credential } });
+        toast('SSH 主机已保存（凭证已加密）', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'node': {
+        await api('/api/nodes', { method: 'POST', body: { name: data.name, url: data.url, token: data.token || undefined } });
+        toast('节点已添加', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'connector': {
+        await api('/api/connectors', { method: 'POST', body: { name: data.name, kind: data.kind, config: { baseUrl: data.baseUrl || undefined, token: data.token || undefined }, scopes: { read: true, write: data.scope === 'rw' } } });
+        toast('连接器已保存（配置已加密）', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'budget': {
+        const thresholds = String(data.thresholds || '80,100').split(',').map((x) => Number(x.trim())).filter((n) => Number.isFinite(n) && n > 0);
+        await api('/api/budgets', { method: 'POST', body: { scope: data.scope, scopeId: data.scopeId || '', window: data.window, limitUsd: Number(data.limitUsd), thresholds } });
+        toast('预算规则已保存', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'retention': {
+        await api('/api/retention', { method: 'PUT', body: { auditDays: Number(data.auditDays), notificationDays: Number(data.notificationDays), logsDays: Number(data.logsDays), backupDays: Number(data.backupDays), backupMax: Number(data.backupMax) } });
+        toast('保留策略已保存', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'backup-target': {
+        const body = { name: data.name, type: data.type };
+        if (data.type === 'local') body.local = { dir: data.localDir };
+        else if (data.type === 'webdav') body.webdav = { url: data.davUrl, username: data.davUser || undefined, password: data.davPass || undefined };
+        else body.s3 = { endpoint: data.s3Endpoint, bucket: data.s3Bucket, region: data.s3Region || 'us-east-1', accessKey: data.s3Key, secretKey: data.s3Secret, prefix: data.s3Prefix || 'nexuscontrol/' };
+        await api('/api/backup-targets', { method: 'POST', body });
+        toast('备份目标已保存', 'ok');
+        form.reset();
+        await refreshCurrent(false);
+        break;
+      }
+      case 'notify-channels': {
+        await api('/api/settings/overview', { method: 'PUT', body: { notifyTelegramChat: data.telegramChat, notifyTelegramToken: data.telegramToken || undefined, notifyFeishuWebhook: data.feishuWebhook } });
+        toast('通知渠道已保存', 'ok');
+        await refreshCurrent(false);
+        break;
+      }
+      case 'terminal-input': {
+        if (!S.term || S.term.readyState !== 1) { connectTerminal(); toast('正在连接终端，请稍后重试', 'warn'); return; }
+        S.term.send(JSON.stringify({ type: 'input', data: `${data.data}\n` }));
+        const inp = $('#terminal-input');
+        if (inp) inp.value = '';
+        break;
+      }
       case 'settings-general': {
         await api('/api/settings/overview', { method: 'PUT', body: { timezone: data.timezone, webhookUrl: data.webhookUrl } });
         toast('系统设置已保存', 'ok');
@@ -1152,5 +1813,16 @@ document.addEventListener('submit', async (ev) => {
     if (submitBtn) submitBtn.disabled = false;
   }
 });
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}
+
+function initialView() {
+  const h = location.hash.replace(/^#\/?/, '');
+  return NAV.includes(h) ? h : 'overview';
+}
 
 boot();

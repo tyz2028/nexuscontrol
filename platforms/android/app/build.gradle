@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+def appVersionName = project.findProperty('nexusVersion') ?: '0.2.0'
+def appVersionCode = project.findProperty('nexusVersionCode') ?: '1'
+
+android {
+    namespace 'com.nexuscontrol.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.nexuscontrol.app'
+        minSdk 24
+        targetSdk 34
+        versionCode Integer.parseInt(appVersionCode.toString())
+        versionName appVersionName.toString()
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -113,7 +113,31 @@ NEXUS_DATA_DIR=./data NEXUS_PORT=8080 NEXUS_BIND=127.0.0.1 node dist/server/main
 | 服务重启后任务停在 RUNNING | 未走崩溃恢复或被策略阻塞 | 重启会按 `recover_policy` 处理；查看任务 Step 的 `error` 字段 |
 | Windows/容器内存超限 | 并发过高 | 查 `/api/system/metrics` 的 `rssBytes`；压测基线见 `docs/loadtest-report.md` |
 
-## 7. 升级
+## 7. 内网穿透（cloudflared 免登录隧道）
+
+不想配置公网 IP、域名与证书时，可直接用内置的 cloudflared Quick Tunnel 获得临时 https 地址：
+
+```bash
+NEXUS_ADMIN_PASSWORD='你的强密码123' nexuscontrol --tunnel
+# 或在 .env / systemd 环境中设置 NEXUS_TUNNEL_AUTOSTART=1，并在控制台「基础设施 → 隧道」查看 URL / 启动 / 停止
+```
+
+- `--tunnel` 同时把绑定地址设为 `0.0.0.0`（进程内强制，便于本机与局域网访问）并自动开启隧道；未设置强 `NEXUS_ADMIN_PASSWORD` 时仍会拒绝启动。
+- 首次启动会从 GitHub Releases 下载对应平台的 `cloudflared` 二进制到数据目录（校验来源为官方 release），下载失败会保留原因并提示手动放置路径 `NEXUS_CLOUDFLARED_PATH`。
+- 隧道进程以 `--no-autoupdate --protocol http2` 启动，URL 形如 `https://xxx.trycloudflare.com`，由进程 stderr 解析并实时推给前端；进程退出/异常状态在「隧道」卡片与 `GET /api/tunnel/status` 可见。
+- Quick Tunnel 是临时随机域名，重启后变化；需要固定域名请使用 Cloudflare 命名隧道或自建反代 + TLS。
+- 共享出口 IP 可能被 Cloudflare 临时限流（`429 quick tunnel provisioning failed`），等待后重试即可。
+- 暴露前建议先跑 `nexuscontrol doctor`，确认「公网暴露保护」「绑定地址」项符合预期。
+
+## 8. 诊断
+
+```bash
+nexuscontrol doctor
+```
+
+检查项：Node.js 版本（>=22）、数据目录可写、SQLite `integrity_check` / WAL / schema 版本、磁盘剩余、内存 RSS、监听绑定与公网暴露保护、cloudflared 是否可用、通知死信。界面「运维 → 诊断」调用同一套诊断接口（`GET /api/diagnostics`）。反馈问题时请附上该输出。
+
+## 9. 升级
 
 - 升级前先做一次备份（`POST /api/backups` 或 `./deploy.sh backup`）。
 - 迁移脚本可重复执行（`schema_migrations` 表去重，`CREATE TABLE IF NOT EXISTS`）；禁止降级到旧版本（旧版本不会识别新 schema，需用升级前备份恢复）。

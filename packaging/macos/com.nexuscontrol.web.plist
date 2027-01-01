@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.nexuscontrol.web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>/usr/local/lib/nexuscontrol/dist/server/main.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>NEXUS_BIND</key><string>0.0.0.0</string>
+    <key>NEXUS_PORT</key><string>8080</string>
+    <key>NEXUS_DATA_DIR</key><string>/usr/local/var/nexuscontrol</string>
+    <key>NEXUS_ADMIN_PASSWORD</key><string>CHANGE_ME_STRONG_PASSWORD</string>
+    <key>NEXUS_TUNNEL_AUTOSTART</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/usr/local/var/log/nexuscontrol.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/var/log/nexuscontrol.err.log</string>
+</dict>
+</plist>

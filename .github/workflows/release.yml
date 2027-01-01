@@ -7,7 +7,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# 顶层只给只读权限；发布 job 再按需申请 contents/packages 写权限
+# 顶层只读权限；各发布 job 按需申请
 permissions:
   contents: read
 
@@ -18,10 +18,10 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------
-  # 1. 每次 push / PR 都跑：类型检查 + 全量单测 + 构建 + 启动冒烟
+  # 1. 每次 push / PR 都跑：类型检查 + 全量单测 + 构建 + 启动冒烟 + npm 包内容检查
   # ---------------------------------------------------------------
   verify:
-    name: 校验（类型检查 · 单测 · 构建 · 启动冒烟）
+    name: 校验（类型检查 · 单测 · 构建 · 冒烟）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,6 +44,13 @@ jobs:
       - name: 构建产物
         run: npm run build
 
+      - name: npm 包内容检查（files 白名单 + bin 入口）
+        run: |
+          set -euo pipefail
+          npm pack --dry-run 2>&1 | tee /tmp/npm-pack.txt
+          grep -q 'dist/server/main.js' /tmp/npm-pack.txt
+          grep -q 'bin/nexuscontrol.mjs' /tmp/npm-pack.txt
+
       - name: 启动冒烟（独立数据目录 + /healthz）
         run: |
           set -euo pipefail
@@ -65,23 +72,22 @@ jobs:
           exit 1
 
   # ---------------------------------------------------------------
-  # 2. 仅 main 分支：自动计算版本 → 构建产物 → 推送镜像 → 创建 Release
+  # 2. 仅 main：计算下一个版本并推送版本提交（后续 job 以该提交为基线）
   # ---------------------------------------------------------------
-  release:
-    name: 发布发行版本（自动递增版本 + GitHub Release + GHCR 镜像）
+  version:
+    name: 计算版本并推送版本提交
     needs: verify
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
-      contents: write      # 提交版本号、打 tag、创建 Release
-      packages: write      # 推送 ghcr.io 镜像
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      prev: ${{ steps.version.outputs.prev }}
       image: ${{ steps.version.outputs.image }}
     steps:
-      # fetch-depth: 0 才能拿到全部历史 tag 用于版本计算与变更日志
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -92,7 +98,6 @@ jobs:
           node-version: '22'
           cache: npm
 
-      # 始终以 main 最新提交为发布基线（串行队列中前一次发布的版本提交会在这里被包含进来）
       - name: 对齐 main 最新提交
         run: |
           set -euo pipefail
@@ -114,14 +119,13 @@ jobs:
           if [ -z "$LATEST" ]; then
             NEXT="$PKG"; PREV=""
           elif [ "$PKG" != "$LATEST" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$PKG" | sort -V | tail -n1)" = "$PKG" ]; then
-            NEXT="$PKG"; PREV="v$LATEST"          # 手动升了版本号：直接发布该版本
+            NEXT="$PKG"; PREV="v$LATEST"
           else
             NEXT="$(bump_patch "$LATEST")"; PREV="v$LATEST"
           fi
           TAG="v$NEXT"
           OWNER_LC="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER_LC}/nexuscontrol"
-          # 极端情况：目标 tag 已存在（如上次失败后重跑），跳到下一个 patch
           while git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; do
             NEXT="$(bump_patch "$NEXT")"; TAG="v$NEXT"; PREV="v$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n1)"
           done
@@ -136,6 +140,7 @@ jobs:
             echo ""
             echo "- 上一版本：${PREV:-无（首次发布）}"
             echo "- 镜像：\`${IMAGE}:${TAG}\`、\`${IMAGE}:latest\`"
+            echo "- npm：\`nexuscontrol@${NEXT}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 同步版本号到 package.json / package-lock.json 并推送版本提交
@@ -167,32 +172,150 @@ jobs:
             done
           fi
 
-      - name: 安装依赖并构建
+  # ---------------------------------------------------------------
+  # 3. 多平台打包（Linux / Windows / macOS / deb / rpm）
+  # ---------------------------------------------------------------
+  package:
+    name: 打包（Linux · Windows · macOS · deb · rpm）
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖与 NSIS
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run build
-          echo "构建完成，版本：$(node -p "require('./package.json').version")"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis zip unzip >/dev/null
 
-      - name: 打包发行产物（tar.gz + SHA256）
+      - name: 全平台打包
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: bash scripts/package.sh
+
+      - name: 上传打包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------
+  # 4. Android APK
+  # ---------------------------------------------------------------
+  android:
+    name: 构建 Android APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装 Android SDK 组件
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" >/dev/null
+
+      - name: 构建 Release APK
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.version.outputs.tag }}"
-          STAGE="/tmp/stage/nexuscontrol-${TAG}"
-          rm -rf /tmp/stage && mkdir -p "$STAGE"
-          cp -r dist "$STAGE/dist"
-          cp package.json package-lock.json README.md LICENSE "$STAGE/"
-          cp Dockerfile docker-compose.yml compose.infra.yml deploy.sh .env.example .dockerignore "$STAGE/"
-          cp -r docs scripts src "$STAGE/"
-          # 文档里的成品截图体积较大，不打进发行包；需要时看仓库
-          rm -rf "$STAGE/docs/screenshots"
-          cp -r .github "$STAGE/.github"
-          (cd /tmp/stage && tar -czf "nexuscontrol-${TAG}.tar.gz" "nexuscontrol-${TAG}")
-          mkdir -p release
-          mv "/tmp/stage/nexuscontrol-${TAG}.tar.gz" release/
-          (cd release && sha256sum "nexuscontrol-${TAG}.tar.gz" > "nexuscontrol-${TAG}.tar.gz.sha256")
-          ls -lh release
-          cat "release/nexuscontrol-${TAG}.tar.gz.sha256"
+          VCODE="$(node -e "const p=process.argv[1].split('.').map(Number);console.log(p[0]*10000+p[1]*100+p[2])" "$VERSION")"
+          cd platforms/android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PnexusVersion="$VERSION" -PnexusVersionCode="$VCODE"
+          mkdir -p ../../release
+          cp app/build/outputs/apk/release/app-release.apk "../../release/nexuscontrol-${TAG}-android.apk"
+          ls -lh "../../release/nexuscontrol-${TAG}-android.apk"
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------
+  # 5. iOS 未签名 IPA（macOS runner）
+  # ---------------------------------------------------------------
+  ios:
+    name: 构建 iOS 未签名 IPA
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程并构建（不签名）
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd platforms/ios
+          sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"$VERSION\"/" project.yml
+          xcodegen generate
+          xcodebuild -project NexusControl.xcodeproj -scheme NexusControl -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build
+          mkdir -p Payload ../../release
+          cp -R "build/Build/Products/Release-iphoneos/NexusControl.app" Payload/
+          zip -qry "../../release/nexuscontrol-${TAG}-ios-unsigned.ipa" Payload
+          ls -lh "../../release/nexuscontrol-${TAG}-ios-unsigned.ipa"
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: release/*.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------
+  # 6. Docker 镜像（GHCR）
+  # ---------------------------------------------------------------
+  docker:
+    name: 构建并推送 GHCR 镜像
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: 设置 Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -211,20 +334,90 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: |
-            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}
-            ${{ steps.version.outputs.image }}:latest
+            ${{ needs.version.outputs.image }}:${{ needs.version.outputs.tag }}
+            ${{ needs.version.outputs.image }}:latest
           labels: |
             org.opencontainers.image.title=NexusControl
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: 生成变更日志
+  # ---------------------------------------------------------------
+  # 7. 汇总发布：npm publish + GitHub Release（附加全部安装包）
+  # ---------------------------------------------------------------
+  release:
+    name: 发布（npm + GitHub Release）
+    needs: [version, package, android, ios, docker]
+    # 即使 Android / iOS 构建失败或被跳过，也照常汇总其余产物发布
+    if: always() && needs.version.result == 'success' && needs.package.result == 'success' && needs.docker.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+        continue-on-error: true
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 发布到 npm registry
         env:
-          PREV: ${{ steps.version.outputs.prev }}
-          TAG: ${{ steps.version.outputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::warning::未配置 NPM_TOKEN，跳过 npm 发布"
+            exit 0
+          fi
+          if npm view "nexuscontrol@${V}" version >/dev/null 2>&1; then
+            echo "npm 上已存在 nexuscontrol@${V}，跳过"
+          else
+            for attempt in 1 2 3; do
+              if npm publish --access public; then
+                echo "已发布 npm 包 nexuscontrol@${V}"
+                break
+              fi
+              echo "npm 发布第 ${attempt} 次失败，稍后重试…"
+              sleep 5
+              if [ "$attempt" = "3" ]; then echo "npm 发布失败" >&2; exit 1; fi
+            done
+          fi
+          npm view "nexuscontrol@${V}" version || true
+
+      - name: 重新生成全部产物校验和
+        run: |
+          set -euo pipefail
+          cd release
+          find . -maxdepth 1 -type f ! -name 'checksums.txt' ! -name '*.sha256' -printf '%f\n' | sort | xargs -r sha256sum > checksums.txt
+          cat checksums.txt
+
+      - name: 生成变更日志与安装说明
+        env:
+          PREV: ${{ needs.version.outputs.prev }}
+          TAG: ${{ needs.version.outputs.tag }}
+          IMAGE: ${{ needs.version.outputs.image }}
         run: |
           set -euo pipefail
           RANGE="HEAD"
@@ -239,26 +432,45 @@ jobs:
             cat /tmp/changes.md
             echo ""
             echo ""
-            echo "## 发行产物"
+            echo "## 全平台安装包"
             echo ""
-            echo "- 源码+构建产物：\`nexuscontrol-${TAG}.tar.gz\`（附 \`.sha256\` 校验文件）"
-            echo "- 容器镜像：\`${{ steps.version.outputs.image }}:${TAG}\`（同时更新 \`:latest\`）"
+            echo "| 平台 | 产物 | 说明 |"
+            echo "| --- | --- | --- |"
+            echo "| 全平台（Node.js 22+） | \`nexuscontrol@${TAG#v}\`（npm） | \`npm install -g nexuscontrol\`，随后运行 \`nexuscontrol --tunnel\` |"
+            echo "| Linux x64 | \`nexuscontrol_${TAG#v}_amd64.deb\` | Debian/Ubuntu：\`sudo dpkg -i\`，安装 systemd 服务与 \`/etc/nexuscontrol/nexus.env\` |"
+            echo "| Linux x64 | \`nexuscontrol-${TAG#v}-1.x86_64.rpm\` | RHEL/Fedora/openSUSE：\`sudo rpm -Uvh\` |"
+            echo "| Linux x64 | \`nexuscontrol-${TAG}-linux-amd64.tar.gz\` | 内含生产依赖，解压即用，附 \`install-service.sh\` |"
+            echo "| Linux / macOS | \`scripts/install.sh\` | 一键脚本：自动识别发行版/架构，支持 \`--tunnel\` |"
+            echo "| Windows x64 | \`nexuscontrol-${TAG}-windows-x64-setup.exe\` | NSIS 安装程序（内置 Node.js 运行时，开始菜单/桌面快捷方式） |"
+            echo "| Windows x64 | \`nexuscontrol-${TAG}-windows-x64.zip\` | 便携包，双击 \`nexuscontrol.cmd\` 启动，附 PowerShell 安装脚本 |"
+            echo "| macOS | \`nexuscontrol-${TAG}-macos-universal.tar.gz\` | 需本机 Node.js 22+，首次运行自动装依赖，附 launchd 模板 |"
+            echo "| Android | \`nexuscontrol-${TAG}-android.apk\` | 原生 WebView 客户端（debug 签名可直接侧载），安装后输入服务器地址 |"
+            echo "| iOS | \`nexuscontrol-${TAG}-ios-unsigned.ipa\` | 未签名 IPA，需自备描述文件重签（或直接用 Safari「添加到主屏幕」PWA） |"
+            echo "| HarmonyOS | \`nexuscontrol-${TAG}-harmony-source.zip\` | ArkTS 工程源码，用 DevEco Studio 签名构建 HAP |"
+            echo "| PWA | 直接打开控制台 | 支持离线壳、添加到主屏幕（Android/iOS/桌面浏览器） |"
+            echo "| Docker | \`${IMAGE}:${TAG}\` / \`:latest\` | \`docker run -p 8080:8080 -e NEXUS_ADMIN_PASSWORD=...\` |"
             echo ""
-            echo "## 部署方式"
+            echo "## 一键安装"
             echo ""
             echo '```bash'
-            echo "# 方式一：Docker 镜像"
-            echo "docker pull ${{ steps.version.outputs.image }}:${TAG}"
+            echo "# npm（全平台）"
+            echo "npm install -g nexuscontrol"
+            echo "NEXUS_ADMIN_PASSWORD='你的强密码' nexuscontrol --tunnel   # 绑定 0.0.0.0 并开启 cloudflared 免登录隧道"
             echo ""
-            echo "# 方式二：发行包 + 一键部署脚本"
-            echo "tar -xzf nexuscontrol-${TAG}.tar.gz && cd nexuscontrol-${TAG}"
-            echo "cp .env.example .env && ./deploy.sh up"
+            echo "# Linux / macOS 一键脚本"
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh"
+            echo ""
+            echo "# Windows PowerShell"
+            echo "irm https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.ps1 | iex"
+            echo ""
+            echo "# Docker"
+            echo "docker run -d -p 8080:8080 -e NEXUS_ADMIN_PASSWORD='你的强密码' -v nexus-data:/data ${IMAGE}:${TAG}"
             echo '```'
             echo ""
             echo "## 校验"
             echo ""
             echo '```bash'
-            echo "sha256sum -c nexuscontrol-${TAG}.tar.gz.sha256"
+            echo "sha256sum -c checksums.txt"
             echo '```'
             echo ""
             echo "> 本版本由 GitHub Actions 自动构建并发布（触发提交 \`${{ github.sha }}\`）。"
@@ -267,7 +479,7 @@ jobs:
       - name: 创建或更新 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then

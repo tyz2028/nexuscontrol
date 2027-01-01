@@ -1,0 +1,46 @@
+# nfpm 打包配置：生成 .deb 与 .rpm
+# 用法：VERSION=0.2.0 nfpm package --config packaging/nfpm.yaml --target release/nexuscontrol_0.2.0_amd64.deb
+name: nexuscontrol
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: "1"
+section: utils
+priority: optional
+maintainer: tyz2028 <tyz2028@users.noreply.github.com>
+description: |
+  NexusControl — 自托管 Agent 控制台
+  Web 控制台、任务状态机、模型网关、插件市场与内置 cloudflared 免登录隧道。
+homepage: https://github.com/tyz2028/nexuscontrol
+license: MIT
+depends:
+  - nodejs (>= 22)
+contents:
+  - src: release-linux/dist
+    dst: /usr/lib/nexuscontrol/dist
+  - src: release-linux/node_modules
+    dst: /usr/lib/nexuscontrol/node_modules
+  - src: release-linux/package.json
+    dst: /usr/lib/nexuscontrol/package.json
+  - src: release-linux/bin
+    dst: /usr/lib/nexuscontrol/bin
+  - src: packaging/bin/nexuscontrol
+    dst: /usr/bin/nexuscontrol
+    file_info:
+      mode: 0755
+  - src: packaging/nexuscontrol.service
+    dst: /lib/systemd/system/nexuscontrol.service
+    file_info:
+      mode: 0644
+  - src: packaging/nexus.env
+    dst: /etc/nexuscontrol/nexus.env
+    type: config|noreplace
+    file_info:
+      mode: 0640
+  - src: LICENSE
+    dst: /usr/share/doc/nexuscontrol/LICENSE
+  - src: docs
+    dst: /usr/share/doc/nexuscontrol/docs
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh

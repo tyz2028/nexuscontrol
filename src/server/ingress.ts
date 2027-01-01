@@ -33,7 +33,14 @@ export class Ingress {
   /** 限流检查；超限抛 429 */
   checkRate(ip: string, group: string, now = Date.now()): void {
     const base = GROUP_LIMITS[group] ?? GROUP_LIMITS.api;
-    const cfg = group === 'api' ? { ...base, limit: this.cfg.rateApiPerMin || base.limit } : base;
+    const cfg =
+      group === 'api'
+        ? { ...base, limit: this.cfg.rateApiPerMin || base.limit }
+        : group === 'auth'
+          ? { ...base, limit: this.cfg.rateAuthPerMin || base.limit }
+          : group === 'public'
+            ? { ...base, limit: this.cfg.ratePublicPerMin || base.limit }
+            : base;
     const key = `${group}:${ip}`;
     let b = this.buckets.get(key);
     if (!b || b.resetAt <= now) {

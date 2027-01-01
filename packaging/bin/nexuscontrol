@@ -1,0 +1,3 @@
+#!/bin/sh
+# 系统包安装后的 CLI 入口（deb/rpm）
+exec node /usr/lib/nexuscontrol/dist/server/main.js "$@"

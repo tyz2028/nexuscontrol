@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "NexusControl 入口模块",
+  "main": "",
+  "author": "tyz2028",
+  "license": "MIT",
+  "dependencies": {}
+}

@@ -1,7 +1,6 @@
 {
   "name": "nexuscontrol",
-  "version": "0.1.2",
-  "private": true,
+  "version": "0.2.0",
   "description": "NexusControl — 自托管 Agent 控制台（Web 控制台 + 状态机 + 密钥管理 + 模型网关 + 插件生态）",
   "license": "MIT",
   "engines": {
@@ -14,22 +13,61 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-web.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "loadtest": "node scripts/loadtest.mjs"
+    "loadtest": "node scripts/loadtest.mjs",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.0.2",
-    "better-sqlite3": "^11.8.1"
+    "better-sqlite3": "^11.8.1",
+    "ssh2": "^2.0.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.1",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.13.1",
+    "@types/ssh2": "^1.15.6",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.5"
+    "vitest": "^3.0.5",
+    "yaml": "^2.9.1"
   },
   "allowScripts": {
     "better-sqlite3@11.10.0": true,
     "esbuild@0.28.2": true
-  }
+  },
+  "bin": {
+    "nexuscontrol": "bin/nexuscontrol.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tyz2028/nexuscontrol.git"
+  },
+  "homepage": "https://github.com/tyz2028/nexuscontrol#readme",
+  "bugs": {
+    "url": "https://github.com/tyz2028/nexuscontrol/issues"
+  },
+  "keywords": [
+    "agent",
+    "ai",
+    "console",
+    "dashboard",
+    "self-hosted",
+    "mcp",
+    "plugins",
+    "automation",
+    "sqlite"
+  ],
+  "author": "tyz2028"
 }

@@ -1,0 +1,23 @@
+{
+  "name": "NexusControl 控制台",
+  "short_name": "NexusControl",
+  "description": "自托管 Agent 控制台：任务状态机、模型网关、插件市场与内置免登录隧道",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "categories": ["productivity", "developer", "utilities"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "任务与 Agent", "url": "/#tasks", "description": "查看任务与 Agent 状态" },
+    { "name": "外观中心", "url": "/#appearance", "description": "主题、背景与吉祥物" }
+  ]
+}

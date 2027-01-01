@@ -1,98 +1,113 @@
 # CI/CD 与自动发布
 
-> 每次向 `main` 推送代码，GitHub Actions 自动完成：校验 → 计算版本 → 提交版本号 → 构建发行包 → 推送容器镜像 → 创建 GitHub Release。无需手动打 tag。
+> 每次向 `main` 推送代码，GitHub Actions 自动完成：校验 → 计算版本 → 提交版本号 → 并行打包全平台产物（Linux/Windows/macOS、deb/rpm、Android、iOS、Docker）→ 汇总发布 npm 包与 GitHub Release。无需手动打 tag。
 
 ## 流水线总览
 
 工作流文件：`.github/workflows/release.yml`（`CI & Release`）。
 
 ```
-push main / PR ──► verify（类型检查 · 单测 · 构建 · 启动冒烟）
+push main / PR ──► verify（类型检查 · 单测 · 构建 · npm 包内容检查 · 启动冒烟）
                               │
-                              └─(仅 main)─► release
-                                             1. 对齐 main 最新提交（fetch-depth: 0 取全部 tag）
-                                             2. 按语义化版本计算下一个版本号
-                                             3. npm version 同步 package.json / lockfile 并推送版本提交
-                                             4. npm ci + npm run build（产物写入 dist/）
-                                             5. 打包 nexuscontrol-vX.Y.Z.tar.gz + .sha256
-                                             6. docker buildx 推送 ghcr.io/<owner>/nexuscontrol:vX.Y.Z 与 :latest
-                                             7. gh release create/upload（幂等：已存在则 edit + upload --clobber）
+                         仅 main
+                              ▼
+                         version（计算下一个版本 → 推送版本提交到 main）
+                              │
+        ┌──────────┬──────────┼──────────┬──────────┐
+        ▼          ▼          ▼          ▼          ▼
+     package     android      ios       docker   （并行）
+   Linux/Win/    Release   未签名 IPA   GHCR
+   macOS/deb/     APK
+     rpm
+        └──────────┴──────────┴──────────┴──────────┘
+                              ▼
+                         release（汇总全部产物）
+                           1. 下载 release-* artifacts
+                           2. npm publish（已存在该版本则跳过）
+                           3. 重新生成 checksums.txt
+                           4. 生成变更日志 + 全平台安装说明
+                           5. gh release create/upload（幂等）
 ```
 
 - 触发：`push` 到 `main`、`pull_request` 到 `main`、`workflow_dispatch` 手动触发。
-- 权限：顶层只读；`release` job 单独申请 `contents: write` + `packages: write`。
+- 权限：顶层只读；`version` 申请 `contents: write`，`docker` 申请 `packages: write`，`release` 申请 `contents: write` + `id-token: write`。
 - 并发：`concurrency.group = ci-release-<ref>` 且 `cancel-in-progress: false`，同一分支发布串行，避免两次运行抢同一个版本号。
 - PR 只跑 `verify`，不发布。
+- `android` / `ios` 标记了 `continue-on-error: true`；`release` 用 `if: always() && version/package/docker 成功` 兜底，即使移动端构建失败也照常发布其余产物。
 
 ## 版本策略
 
-版本号由流水线自动推导，默认**递增 patch**（`v0.1.0 → v0.1.1 → v0.1.2 …`）：
+版本号由流水线自动推导，默认**递增 patch**：
 
 | 场景 | 行为 |
 | --- | --- |
-| 仓库里还没有 `v*` tag | 直接使用 `package.json` 的版本（首次为 `v0.1.0`） |
-| `package.json` 版本 **高于** 最新 tag | 直接发布该版本（手动升 minor/major 的发版方式） |
+| 仓库里还没有 `v*` tag | 直接使用 `package.json` 的版本 |
+| `package.json` 版本 **高于** 最新 tag | 直接发布该版本（手动升 minor/major 的方式） |
 | `package.json` 版本等于或低于最新 tag | 最新 tag 的 patch + 1，并自动提交 `chore(release): vX.Y.Z [skip ci]` |
 | 目标 tag 已存在（失败重跑） | 继续向后跳一个 patch，保证不覆盖历史发行版 |
 
-因此：
-
-- 想发 **minor / major**：合并前把 `package.json` 的 `"version"` 改成 `0.2.0` / `1.0.0`，推送 `main` 即可，流水线会直接发 `v0.2.0` / `v1.0.0`。
-- 日常合并：什么都不用改，自动 `v0.1.N+1`。
-- `/healthz` 与 `/api/auth/status` 的 `version` 字段读取 `package.json`，会与发行 tag 保持一致。
+`version` job 先推送版本提交，后续 `package/android/ios/docker/release` 都以 `ref: main` 取该提交为基线；`version` 的 `outputs` 负责把版本号、tag、镜像名传给下游。
 
 ## 每次发布产出
 
 | 产物 | 位置 | 说明 |
 | --- | --- | --- |
-| `nexuscontrol-vX.Y.Z.tar.gz` | GitHub Release 资产 | 含 `dist/` 构建产物、源码、docs（不含截图）、部署脚本、Docker 文件、`.github/`；不含 `node_modules` 与测试凭据 |
-| `nexuscontrol-vX.Y.Z.tar.gz.sha256` | GitHub Release 资产 | 校验文件，`sha256sum -c` 可直接验证 |
-| `ghcr.io/<owner>/nexuscontrol:vX.Y.Z` 与 `:latest` | GHCR | 多阶段 Dockerfile 构建，非 root 运行、`mem_limit 256m` 约束由 compose 施加 |
-| Release Notes | GitHub Release 页面 | 自动列出上一 tag 以来的非 merge 提交 + 部署命令 + 校验命令 |
-
-## 使用发行包部署
-
-```bash
-# 方式一：直接从 GHCR 拉镜像
-docker pull ghcr.io/<owner>/nexuscontrol:vX.Y.Z
-
-# 方式二：发行包 + 一键部署
-sha256sum -c nexuscontrol-vX.Y.Z.tar.gz.sha256
-tar -xzf nexuscontrol-vX.Y.Z.tar.gz && cd nexuscontrol-vX.Y.Z
-cp .env.example .env    # 修改 NEXUS_ADMIN_PASSWORD / NEXUS_BIND / NEXUS_TRANSLATE_BACKEND
-./deploy.sh up
-```
-
-发行包内已含 `dist/`，`./deploy.sh up` 仍会按 Dockerfile 在容器内构建并启动。
+| `nexuscontrol@X.Y.Z`（npm） | npmjs.com | `npm install -g nexuscontrol`，也可 `npx nexuscontrol`；包内只含 `dist/`、`bin/`、README、LICENSE |
+| `nexuscontrol-vX.Y.Z.tar.gz` | GitHub Release | 源码 + 构建产物 + 部署脚本（本地 `package.sh` 产物，CI 中为 `package.sh` 输出之一） |
+| `nexuscontrol-vX.Y.Z-linux-amd64.tar.gz` | GitHub Release | Linux 预构建包，含生产依赖与 `install-service.sh` |
+| `nexuscontrol_X.Y.Z_amd64.deb` | GitHub Release | nfpm 构建，含 systemd 单元与 `/etc/nexuscontrol/nexus.env` |
+| `nexuscontrol-X.Y.Z-1.x86_64.rpm` | GitHub Release | nfpm 构建 |
+| `nexuscontrol-vX.Y.Z-windows-x64.zip` | GitHub Release | 便携包（内置 Node 22 运行时，首次运行装依赖） |
+| `nexuscontrol-vX.Y.Z-windows-x64-setup.exe` | GitHub Release | NSIS 安装器（同一 zip 为载荷） |
+| `nexuscontrol-vX.Y.Z-macos-universal.tar.gz` | GitHub Release | 需本机 Node 22+，附 LaunchAgent 模板 |
+| `nexuscontrol-vX.Y.Z-android.apk` | GitHub Release | Android WebView 壳（debug 签名，可侧载） |
+| `nexuscontrol-vX.Y.Z-ios-unsigned.ipa` | GitHub Release | 未签名 IPA，需自签（iOS job 失败时缺失，不阻塞发布） |
+| `nexuscontrol-vX.Y.Z-harmony-source.zip` | GitHub Release | 鸿蒙 ArkTS 源码工程 |
+| `checksums.txt` | GitHub Release | 汇总全部产物 SHA-256，`sha256sum -c` 验证 |
+| `ghcr.io/<owner>/nexuscontrol:X.Y.Z` 与 `:latest` | GHCR | 多阶段 Dockerfile，非 root 运行 |
+| Release Notes | GitHub Release 页面 | 上次 tag 以来的非 merge 提交 + 全平台安装说明 + 一键安装命令 |
 
 ## Secrets 与令牌
 
-- 当前流水线**只需要 GitHub 内置的 `GITHUB_TOKEN`**（由 Actions 自动注入，仓库无需配置任何 Secret）。推送版本提交、创建 Release、推送 GHCR 镜像都使用它。
-- 因此目前**不需要**把个人访问令牌填进仓库 Secret；个人令牌只用于本地首次推送/后续手工推送。
-- 若后续需要让流水线触发其他工作流、绕过分支保护或推送到外部仓库，可在 `Settings → Secrets and variables → Actions` 新增 `RELEASE_TOKEN`，并在 `.github/workflows/release.yml` 的对应步骤把 `${{ secrets.GITHUB_TOKEN }}` 替换为 `${{ secrets.RELEASE_TOKEN }}`。
-- 令牌轮换：拿到新令牌后，本地执行 `git remote set-url origin https://github.com/tyz2028/nexuscontrol.git` 即可，仓库里不保存任何令牌；若新增了 Secret，在 Settings 里直接覆盖更新。
+| Secret | 用途 | 备注 |
+| --- | --- | --- |
+| `GITHUB_TOKEN` | 推送版本提交、推 GHCR、创建 Release | Actions 自动注入，无需配置 |
+| `NPM_TOKEN` | `npm publish` | npm granular token（仅 `tyz2028` 账号、`nexuscontrol` 包读写权限），已写入仓库 Actions Secrets；不落地在仓库文件中 |
+
+- 在 `Settings → Secrets and variables → Actions` 里更新或轮换 `NPM_TOKEN` 即可，仓库代码只引用 `${{ secrets.NPM_TOKEN }}`。
+- 未配置 `NPM_TOKEN` 时发布步骤会输出 warning 并跳过 npm，Release 其他产物照常发布。
+- npm 发布步骤幂等：先用 `npm view nexuscontrol@<version>` 检查，已存在则跳过；发布失败重试 3 次。
+- npm granular token 若设置了有效期，到期前需在 npm 网站重新生成并更新该 Secret（GitHub 会在 60 天/90 天前提醒部分类型的过期 Secret）。
+- 不要在任何提交里写入真实令牌；`scripts/plugin-keygen.mjs` 输出的插件签名私钥同样只放本地或 CI Secret，绝不入库。
 
 ## 需要的仓库设置（一次性）
 
-1. 仓库为公开（`tyz2028/nexuscontrol`），默认分支 `main`。
-2. `Settings → Actions → General`：Workflow permissions 保持默认的 `Read repository contents and packages permissions` 即可（job 内已显式申请写权限）。
-3. `ghcr.io` 首次推送后，在个人 `Packages` 页面将包可见性设为 Public（或保持私有并 `docker login ghcr.io` 后拉取）。
-4. 建议为 `main` 开启分支保护时，允许 `github-actions[bot]` 推送，或为发布提交放行；若开启强保护，可改用 `RELEASE_TOKEN` 并加入保护白名单。
+1. 仓库公开（`tyz2028/nexuscontrol`），默认分支 `main`。
+2. `Settings → Actions → General`：Workflow permissions 保持默认只读即可（job 内已按需申请）。
+3. `ghcr.io` 首次推送后在 Packages 页面将包可见性设为 Public（或保持私有并先 `docker login ghcr.io`）。
+4. npm 侧：包名 `nexuscontrol` 归属 `tyz2028`，发布令牌为 granular token 且带 `Read and write` 权限（同时需要 `packages:read` 以便发布后核对）。
 
 ## 手动重跑 / 回滚
 
-- 重跑：`Actions → CI & Release → Run workflow`（选 `main`），或对失败的 run 点击 `Re-run jobs`。发布步骤幂等：已存在的 tag 会跳到下一个 patch，已存在的 Release 会被原地更新资产与说明。
-- 回滚：`gh release edit vX.Y.Z --draft` 下架页面，或直接推荐用户部署上一个 tag 的资产/镜像；数据层回滚按 `docs/deployment.md` 的备份恢复流程执行。
-- 发布失败排查顺序：`verify` 类型检查/单测 → 版本提交推送（分支保护/令牌权限）→ GHCR 登录与 `packages: write` → `gh release create` 的 `contents: write`。
+- 重跑：`Actions → CI & Release → Run workflow`（选 `main`），或对失败 run 点 `Re-run jobs`。发布步骤幂等：已存在 tag 会跳到下一个 patch，已存在 Release 原地更新资产与说明，已存在 npm 版本自动跳过。
+- 回滚：`gh release edit vX.Y.Z --draft` 下架页面，或推荐部署上一个 tag；npm 侧可 `npm deprecate nexuscontrol@X.Y.Z "原因"` 提示用户降级（npm 不支持删除已发布版本后重发同版本号）。数据层回滚按 `docs/deployment.md` 的备份恢复流程。
+- 发布失败排查顺序：`verify` 类型检查/单测 → `version` 提交推送（分支保护/令牌权限）→ `package` 的 `package.sh`/nfpm/NSIS → `android` Gradle 与 SDK 版本 → `ios` 的 XcodeGen/xcodebuild → `docker` 登录与 `packages: write` → `release` 的 npm 鉴权与 `gh release` 权限。
 
 ## 已跑通的发布记录
 
-| 触发提交 | 版本 | 说明 |
-| --- | --- | --- |
-| `25c5ddb` | `v0.1.0` | 首次发布：校验通过，产出发行包 + `.sha256`、GHCR `v0.1.0`/`latest` 镜像、GitHub Release |
-| `eb85865` | `v0.1.1` | 验证自动递增 patch、自动生成 `chore(release): v0.1.1 [skip ci]` 提交、再次发布 |
-| 打包清理（第三次推送） | `v0.1.2` | 移除发行包内误带的空 `release/` 目录 |
+| 版本 | 说明 |
+| --- | --- |
+| `v0.1.0` | 首次发布：校验通过，产出发行包 + `.sha256`、GHCR 镜像、GitHub Release |
+| `v0.1.1` | 验证自动递增 patch、自动生成 `chore(release): v0.1.1 [skip ci]` 提交 |
+| `v0.1.2` | 修复发行包误带空 `release/` 目录 |
+| `v0.2.0` | 七 job 流水线：全平台安装包、Android APK、iOS 未签名 IPA、npm 发布、插件/隧道等新功能 |
 
 ## 本地等价检查
 
-推送前本地跑一遍与 `verify` 相同的步骤（`npm ci && npx tsc --noEmit && npx vitest run && npm run build`），并可用 `gh workflow run "CI & Release" --repo tyz2028/nexuscontrol` 手动触发验证。
+推送前本地跑一遍与 `verify` 相同的步骤：
+
+```bash
+npm ci && npx tsc --noEmit && npx vitest run && npm run build && npm pack --dry-run
+```
+
+打包相关可本地预演：`bash scripts/package.sh`（需 `zip`，可选 `nfpm`、`nsis`），以及 `cd platforms/android && ./gradlew assembleRelease`。全部通过后 `git push` 即自动发布，也可 `gh workflow run "CI & Release" --repo tyz2028/nexuscontrol` 手动触发。

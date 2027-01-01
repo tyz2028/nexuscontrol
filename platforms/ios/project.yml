@@ -1,0 +1,43 @@
+name: NexusControl
+options:
+  bundleIdPrefix: com.nexuscontrol
+  deploymentTarget:
+    iOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+targets:
+  NexusControl:
+    type: application
+    platform: iOS
+    sources:
+      - path: NexusControl
+    info:
+      path: NexusControl/Info.plist
+      properties:
+        CFBundleDisplayName: NexusControl
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSPhotoLibraryUsageDescription: 用于上传控制台背景图片与吉祥物资源
+        NSCameraUsageDescription: 用于拍摄并上传控制台背景图片
+        NSMicrophoneUsageDescription: 用于 Web 控制台语音输入
+    scheme:
+      testTargets: []
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nexuscontrol.app
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic

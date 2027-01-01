@@ -1,4 +1,4 @@
-# 架构说明（阶段 1a / 1b 交付）
+# 架构说明
 
 ## 1. 进程边界
 
@@ -10,13 +10,16 @@
 | 任务/状态机/Notifier 调度 | 控制台进程内 | 计入 | 纯内存事件总线 + 落库 |
 | 监控采集 Agent（Beszel Agent 等） | **外置**（`compose.infra.yml` 的 `monitor`） | 64MiB 容器上限 | 控制台不重造采集栈，只做展示与告警联动 |
 | 本地模型网关（上游 LLM 请求） | **外置** | — | 控制台仅存路由与协议转换，不本地推理 |
-| 插件 / Agent 沙箱子进程 | **外置** | 独立记账 | 阶段 7 起按 ADR-002：子进程 + 消息传递，未声明权限 → 403 |
-| 浏览器接管进程（CDP） | **外置** | 独立记账 | 阶段 3 目标：挂载已登录 Chrome，复用登录态 |
-| PTY 子进程（终端程序） | **外置** | 独立记账 | 阶段 11 目标：WebSocket PTY，会话/日志/权限由控制台接管 |
+| 插件沙箱子进程（`node --permission` + vm） | **外置** | 独立记账 | `plugin-host.mjs`，只能读插件目录与宿主脚本，网络只经 `ctx.fetch`（ADR-002） |
+| Web 终端子进程（shell / 单次命令） | **外置** | 独立记账 | `terminal.ts` 经 WebSocket 桥接，Cookie 会话 + 同源校验，无 PTY 环境降级行模式 |
+| cloudflared 隧道进程 | **外置** | 独立记账 | `tunnel.ts` 下载官方二进制并以 `--protocol http2` 启动 Quick Tunnel |
+| SSH 转发连接 | 控制台进程内（`ssh2` 客户端） | 计入 | 凭证由 DEK 加密存储，连接/转发用后即关 |
+| SSRF 出站请求（连接器） | 控制台进程内 | 计入 | `connectors.ts` 强制 https、拒绝内网地址、同源校验与 scope 控制 |
+| 浏览器接管进程（CDP） | **外置** | — | 未实现（见 README 完成度表） |
 | ingress（限流/签名校验） | 控制台进程内（逻辑层） | 计入 | 所有外部请求先过统一 ingress（ADR-005） |
 | 反向代理 / Cloudflare Tunnel | 外置 | — | TLS 终止位置与信任边界见 `docs/deployment.md` |
 
-当前实现（阶段 1–13）中，除「监控 Agent」模板外，其余外置组件尚未落地（见 README 完成度表）。
+当前实现（v0.2.0）中，浏览器接管（CDP）仍未落地，其余外置组件已按上表运行；内存预算与压测见 `docs/loadtest-report.md`。
 
 ## 2. 核心 ER 草图
 
@@ -51,9 +54,19 @@ jobs(id, name, kind, schedule, timezone, stages, enabled, last_run_at, next_run_
   └─< scheduled_runs(id, job_id, task_id, started_at, status)
 backup_records(id, created_at, kind, path, size, checksum, schema_version, ok, note)
 chat_sessions(id, title, alias, agent, thinking_depth, thinking_budget, thinking_mode, model_ref, system_prompt, messages)
-plugins(id, name, version, status, manifest, checksum, enabled, installed_at)   -- 阶段 7/14 预留
-skills(id, name, version, source, target_agent, manifest, installed_at, status) -- 阶段 7 预留
-trusted_keys(key_id, public_key, not_before, not_after, revoked)                 -- 阶段 14 预留
+plugins(id, name, version, status, manifest, checksum, enabled, installed_at, signed, source)
+skills(id, name, version, source, target_agent, manifest, installed_at, status)
+trusted_keys(key_id, public_key, not_before, not_after, revoked)
+plugin_approvals(id, plugin_id, permission, status, requested_at, decided_at, decided_by)
+plugin_calls(id, ts, plugin_id, tool, ok, ms, error)
+ssh_hosts(id, name, host, port, username, credential_id, created_at)
+nodes(id, name, url, token_ciphertext, status, last_seen_at, latency_ms)
+connectors(id, name, kind, base_url, config, scopes, enabled)
+connector_calls(id, ts, connector_id, action, ok, ms, error)
+alerts(id, ts, source, level, title, body, status, acked_at, resolved_at)
+budget_rules(id, name, metric, period, limit_value, thresholds, enabled, last_fired)
+terminal_logs(id, ts, user_id, mode, command, output, exit_code, duration_ms)
+meta(key, value)   -- schema_version、backup_targets 等 JSON 配置
 ```
 
 单写者约定：所有写入经 `Db.write(fn)` 串行队列执行（better-sqlite3 同步事务），避免并发写锁竞争；SQLite 强制 `journal_mode=WAL`、`busy_timeout=5000`。
@@ -109,12 +122,35 @@ Step : PENDING → RUNNING → COMPLETED | FAILED | SKIPPED | RETRYING
 | POST | `/api/webhook/:channel` | webhook | HMAC-SHA256 签名 + 时间戳窗口 ±5min |
 | GET | `/api/events` | api | SSE：`notification` / `agent_status` / `task_update` / `job_run` |
 | GET | `/api/settings/overview` | api | 时区、webhook 密钥、数据目录等（仅登录） |
+| GET/POST | `/api/plugins*`（`/install`、`/registry`、`/security`、`/approvals*`、`:id/enable`、`:id/call`、`:id/grants/:permission`） | api | 插件安装/验签、市场、安全模式、审批与调用 |
+| GET/POST | `/api/tunnel/status|install|start|stop` | api | cloudflared 免登录隧道 |
+| GET/POST | `/api/ssh/hosts*`、`/api/ssh/forwards/:id` | api | SSH 主机、执行与端口转发 |
+| GET/POST | `/api/nodes*`、`/api/connectors*` | api | 节点探测与外部连接器 |
+| GET/POST | `/api/alerts*`、`/api/budgets*`、`/api/retention*`、`/api/backup-targets*` | api | 告警确认/解决、用量预算、保留清理、多目标备份 |
+| GET/POST | `/api/terminal/logs*`、`ws /ws/terminal`（upgrade） | api | Web 终端日志与 WebSocket 会话 |
+| GET | `/api/diagnostics` | api | 环境诊断（与 `nexuscontrol doctor` 同源） |
+| GET | `/manifest.webmanifest`、`/sw.js`、`/icons/:file` | public | PWA 资源（Service Worker 作用域 `Service-Worker-Allowed: /`） |
 
 分组限流：public 60/min/IP；auth 20/min/IP；api 600/min/IP（`NEXUS_RATE_API_PER_MIN` 可调）；webhook 120/min/IP。API 组使用 Cookie 时，非 GET 请求必须带 `X-Nexus-CSRF: 1` 且 Origin 同源。
 
 ## 5. 无障碍与移动端
 
 - 关键操作按钮均为真实 `<button>`，表单单字段有 `<label>`；
-- 移动端视口 ≤820px 切换为底部 Tab（7 个一级入口横向滚动），内容区预留安全区；
+- 移动端视口 ≤820px 切换为底部 Tab（10 个一级入口横向滚动），内容区预留安全区；
+- PWA：`manifest.webmanifest` + `sw.js`（静态壳缓存优先、导航回退离线壳、`/api/*` 与 SSE 永不缓存），可添加到主屏幕；
 - 模型选择使用「供应商 · 模型」两级拼接文本（`label · model`），避免 Octopus #353/#389 的“只显示模型名 → 回落默认供应商”。
 - 已知待补：登录表单缺少隐藏 username 字段（浏览器辅助功能提示），后续补 `<input type="text" autocomplete="username" hidden>`。
+
+## 6. 新增模块与实现要点（v0.2.0）
+
+| 模块 | 文件 | 要点 |
+| --- | --- | --- |
+| 插件运行时 | `plugins.ts`、`sign.ts`、`plugin-host.mjs`、`trusted-keys.ts` | 索引与包双层 Ed25519 验签（canonicalize 递归排序）、tar.gz 安全解包（防穿越/40MB 上限）、子进程 `--permission` + vm 沙箱、能力审批（`net:fetch`）、调用落库、Skills 同步 |
+| 隧道 | `tunnel.ts` | 按平台/架构从 GitHub Releases 下载 cloudflared，`--protocol http2`，stderr 正则解析 `trycloudflare.com`，状态经 SSE `tunnel_status` 推送 |
+| SSH | `ssh.ts` | 凭证 `encryptGcm(...,'ssh.credential')`，exec 限时 15s / 256KB 截断，端口转发用 `forwardOut` |
+| 节点 / 连接器 | `nodes.ts`、`connectors.ts` | token 密文存储、`/healthz` 探测；连接器强制 https + 私网 IP 拒绝 + 同源校验 + scope（read/write） |
+| 告警与预算 | `alerts.ts` | 站内必发 + 已配置渠道分发；预算按 UTC 周期窗口计算，`last_fired` 记录 period+threshold 保证幂等 |
+| 保留与备份目标 | `retention.ts`、`backup-targets.ts` | 策略存 settings 表，清理限数据目录内；WebDAV PUT 与 S3 手写 SigV4，列表掩码密钥 |
+| Web 终端 | `terminal.ts` | `ws` noServer upgrade，校验 Cookie 与 Origin 同源，`maxPayload 64K`，空闲 15 分钟断开，输出写入 `terminal_logs` |
+| 诊断 | `diagnostics.ts` | 数据库 integrity/WAL/版本、磁盘/内存、绑定暴露面、cloudflared、通知死信、隧道状态 |
+| 启动编排 | `main.ts` | `--tunnel` 强制 `NEXUS_BIND=0.0.0.0` + 自动隧道；`doctor` 输出 ✔/!/✘ 检查项；`runHousekeeping` 每 60s 评估预算、每 6h 执行保留清理 |

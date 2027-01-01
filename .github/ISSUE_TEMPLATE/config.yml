@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用文档与故障排查
+    url: https://github.com/tyz2028/nexuscontrol#readme
+    about: 安装、cloudflared 隧道、插件开发与常见问题
+  - name: 安全漏洞（请勿公开提交）
+    url: https://github.com/tyz2028/nexuscontrol/security/advisories/new
+    about: 通过私密安全公告报告漏洞

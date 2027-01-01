@@ -19,8 +19,17 @@ export interface AppConfig {
   isProduction: boolean;
   /** API 组限流（每 IP 每分钟），默认 600；压测时可通过 NEXUS_RATE_API_PER_MIN 提高 */
   rateApiPerMin: number;
+  /** 认证组限流（每 IP 每分钟），默认 20；E2E 多用例登录可通过 NEXUS_RATE_AUTH_PER_MIN 提高 */
+  rateAuthPerMin: number;
+  /** 匿名公开组限流（每 IP 每分钟），默认 60；E2E 可通过 NEXUS_RATE_PUBLIC_PER_MIN 提高 */
+  ratePublicPerMin: number;
   /** 容器内运行标记：由 compose 设置；宿主机暴露范围由端口映射控制 */
   container: boolean;
+  /** 内置 cloudflared 免登录隧道（quick tunnel）配置 */
+  cloudflaredPath?: string;
+  tunnelAutostart: boolean;
+  /** 插件市场索引地址（签名 JSON） */
+  pluginRegistryUrl: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -49,7 +58,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlHours: Number(env.NEXUS_SESSION_TTL_HOURS ?? 12),
     isProduction: env.NODE_ENV === 'production',
     rateApiPerMin: Number(env.NEXUS_RATE_API_PER_MIN ?? 600),
+    rateAuthPerMin: Number(env.NEXUS_RATE_AUTH_PER_MIN ?? 20),
+    ratePublicPerMin: Number(env.NEXUS_RATE_PUBLIC_PER_MIN ?? 60),
     container: env.NEXUS_CONTAINER === '1',
+    cloudflaredPath: env.NEXUS_CLOUDFLARED_PATH || undefined,
+    tunnelAutostart: env.NEXUS_TUNNEL_AUTOSTART === '1',
+    pluginRegistryUrl: env.NEXUS_PLUGIN_REGISTRY_URL || 'https://raw.githubusercontent.com/tyz2028/nexus-plugins/main/plugins.json',
   };
 }
 

@@ -1,0 +1,27 @@
+[Unit]
+Description=NexusControl 自托管 Agent 控制台
+Documentation=https://github.com/tyz2028/nexuscontrol
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nexuscontrol
+Group=nexuscontrol
+WorkingDirectory=/var/lib/nexuscontrol
+EnvironmentFile=/etc/nexuscontrol/nexus.env
+ExecStart=/usr/bin/nexuscontrol
+Restart=on-failure
+RestartSec=3
+# 规格要求：常驻内存 < 256 MiB
+MemoryMax=256M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/nexuscontrol
+# cloudflared 隧道与内置下载需要访问外网；如不需要可移除
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

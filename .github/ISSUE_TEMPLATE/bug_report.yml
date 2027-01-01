@@ -1,0 +1,81 @@
+name: 错误报告
+description: 报告可复现的缺陷或异常行为（请先附上 `nexuscontrol doctor` 与诊断导出信息）
+title: "[Bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先运行 `nexuscontrol doctor`，并尽量附上控制台「运维与诊断 → 系统诊断」的截图或 JSON。
+        涉及安全漏洞请勿公开提交，见 [SECURITY.md](../SECURITY.md)。
+  - type: input
+    id: version
+    attributes:
+      label: NexusControl 版本
+      description: 可在页面左下角、`nexuscontrol --version` 或 `/healthz` 查看
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 安装方式 / 平台
+      options:
+        - npm（全局安装）
+        - Docker
+        - Linux deb / rpm
+        - Linux tar.gz / 一键脚本
+        - Windows 安装程序 / 便携包
+        - macOS
+        - Android APK
+        - iOS IPA / PWA
+        - HarmonyOS
+        - 源码运行
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: Ubuntu 24.04 / Windows 11 / Node v22.22.0 / Chromium 130
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 1. … 2. … 3. …
+      placeholder: |
+        1. 启动服务：NEXUS_BIND=0.0.0.0 NEXUS_ADMIN_PASSWORD=... nexuscontrol --tunnel
+        2. 打开 …
+        3. 点击 …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果（含错误信息、日志、截图）
+      description: 页面会显示请求 ID（x-request-id），日志为 JSON 行，请粘贴相关片段
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: 诊断输出
+      description: 粘贴 `nexuscontrol doctor` 输出，或 `/api/diagnostics` 返回的 checks 摘要
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已搜索现有 Issue，未找到重复问题
+          required: true
+        - label: 已隐藏主密码、恢复密钥、API Key、Token 等敏感信息
+          required: true
