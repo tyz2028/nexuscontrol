@@ -2,14 +2,14 @@ name: NexusControl
 options:
   bundleIdPrefix: com.nexuscontrol
   deploymentTarget:
-    iOS: "14.0"
+    iOS: "16.0"
   createIntermediateGroups: true
 settings:
   base:
     MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
 targets:
   NexusControl:
     type: application

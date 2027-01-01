@@ -137,7 +137,7 @@ cd platforms/android
 
 ---
 
-## 5. iOS
+## 5. iOS（16+）
 
 ### 5.1 未签名 IPA（`nexuscontrol-vX.Y.Z-ios-unsigned.ipa`）
 
