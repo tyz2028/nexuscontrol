@@ -1,5 +1,5 @@
 # ---- Stage 1: builder（安装全部依赖并编译 TypeScript） ----
-FROM node:22-bookworm-slim AS builder
+FROM node:26-bookworm-slim AS builder
 WORKDIR /app
 
 # 先复制依赖清单，利用构建缓存
@@ -12,7 +12,7 @@ COPY scripts ./scripts
 RUN npm run build
 
 # ---- Stage 2: runtime（仅拷贝产物与生产依赖） ----
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production \
