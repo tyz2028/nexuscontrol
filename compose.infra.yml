@@ -1,0 +1,16 @@
+# 基础设施栈（与应用栈分离，便于独立启停）
+# 监控采集层不重造：按需启用 Beszel Agent 采集器，控制台只做展示与告警联动。
+services:
+  monitor:
+    image: henrygd/beszel-agent:latest
+    container_name: nexus-monitor
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      # 在 .env 中配置（未启用 monitoring profile 时可为空）
+      LISTEN: "${BESZEL_AGENT_LISTEN:-45876}"
+      KEY: "${BESZEL_AGENT_KEY:-}"
+      HUB_URL: "${BESZEL_HUB_URL:-}"
+    mem_limit: 64m
+    cpus: 0.25

@@ -1,0 +1,30 @@
+{
+  "name": "nexuscontrol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server/main.ts",
+    "start": "node --enable-source-maps dist/server/main.js",
+    "build": "tsc -p tsconfig.json && node scripts/copy-web.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "loadtest": "node scripts/loadtest.mjs"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.0.2",
+    "better-sqlite3": "^11.8.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.1",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.13.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true,
+    "esbuild@0.28.2": true
+  }
+}

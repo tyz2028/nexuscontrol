@@ -1,0 +1,120 @@
+# 部署说明（阶段 12 / 4）
+
+## 1. 快速部署（Docker Compose）
+
+```bash
+cp .env.example .env
+# 编辑 .env：至少确认 NEXUS_PORT、NEXUS_BIND、NEXUS_ADMIN_PASSWORD
+./deploy.sh up
+curl -s http://127.0.0.1:8080/healthz
+```
+
+- 根入口 `docker-compose.yml` 通过 `include: [compose.infra.yml]` 拆分应用栈与基础设施栈（`monitoring` profile 的 Beszel Agent 默认不启动：`docker compose --profile monitoring up -d`）。
+- 多阶段构建：`builder` 安装全部依赖并 `tsc` 编译 + 拷贝静态资源；`runtime` 使用 `node:22-bookworm-slim`，仅生产依赖 + `dist/`，以 uid 10001 非 root 运行。
+- 数据卷：`./data/sqlite` → `/data`（SQLite 库）、`./data/backups` → `/data/backups`、`./data/uploads` → `/data/uploads`（外观上传）。`deploy.sh up` 会先创建目录并 `chown -R 10001:10001`。
+- 资源限制：控制台 `mem_limit: 256m`；监控 Agent `mem_limit: 64m`。
+- 健康检查：`/healthz`（容器 HEALTHCHECK 应用内 GET，`deploy.sh` 轮询 30 次）。
+
+### 绑定与初始化的约束（硬性）
+
+| 场景 | 行为 |
+| --- | --- |
+| `NEXUS_BIND=127.0.0.1`（默认）+ 无密码 | 允许启动，首次访问进入设置向导（无默认凭据） |
+| `NEXUS_BIND=0.0.0.0` + 无 `NEXUS_ADMIN_PASSWORD` | **拒绝启动**（`main.ts` 退出码 1；`deploy.sh up` 直接报错），防止无凭据暴露公网 |
+| 任意绑定 + `NEXUS_ADMIN_PASSWORD` 非空 | 首次启动非交互初始化并写 `auth.bootstrap` 审计日志，跳过向导 |
+| 容器内运行（`NEXUS_CONTAINER=1`） | 容器内监听 `0.0.0.0`（否则端口映射无法访问），对宿主机的暴露范围由 compose `ports` 的绑定地址决定（默认 `127.0.0.1`） |
+
+`NEXUS_ADMIN_PASSWORD` 只影响首次初始化；后续改密请在控制台「设置与安全」中操作（触发全量 re-key），并删除 `.env` 中的初始化密码。
+
+## 2. TLS 终止位置与反向代理信任边界
+
+推荐拓扑：
+
+```
+浏览器/终端 ──HTTPS──> Cloudflare / nginx / Caddy（TLS 终止） ──HTTP(内网)──> NexusControl 127.0.0.1:8080
+```
+
+- **TLS 在反代/CF 终止**，控制台本身不做证书管理；反代到控制台只走回环或内网。
+- 控制台默认 `NEXUS_TRUST_PROXY=0`：**不信任** `X-Forwarded-For`，客户端 IP 取 TCP 对端地址。
+- 若在反代后部署，设 `NEXUS_TRUST_PROXY=<代理层数>`（如 CF Tunnel + nginx 两层则设 2）。此时限流与审计按 `X-Forwarded-For` 倒数第 N 跳取值，**不要**在没有反代的情况下设置该值，否则来源可被伪造。
+- 生产环境（`NODE_ENV=production`）会话 Cookie 自动加 `Secure`，因此必须经 HTTPS 访问；纯 HTTP 仅限本机开发。
+- 反代需保留 `X-Request-Id`（若上游未带由控制台生成）、`Host` 头，并把 SSE 路径 `/api/events` 设为不缓冲（`proxy_buffering off` / `X-Accel-Buffering: no`，服务端已加该响应头）。
+
+## 3. 三种启动方式
+
+**A. Docker Compose（推荐）**：见上。
+
+**B. systemd（裸机/虚拟机）**
+
+```ini
+# /etc/systemd/system/nexuscontrol.service
+[Unit]
+Description=NexusControl
+After=network.target
+
+[Service]
+Type=simple
+User=nexus
+WorkingDirectory=/opt/nexuscontrol
+Environment=NODE_ENV=production NEXUS_PORT=8080 NEXUS_BIND=127.0.0.1 NEXUS_DATA_DIR=/var/lib/nexuscontrol
+ExecStart=/usr/bin/node /opt/nexuscontrol/dist/server/main.js
+Restart=on-failure
+RestartSec=3
+# 内存上限约 256MiB（RSS 崩溃后自动拉起）
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nexuscontrol
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo -u nexus npm ci && sudo -u nexus npm run build
+sudo systemctl daemon-reload && sudo systemctl enable --now nexuscontrol
+journalctl -u nexuscontrol -f
+```
+
+**C. 单二进制/单进程（开发或最小部署）**
+
+```bash
+npm ci && npm run build
+NEXUS_DATA_DIR=./data NEXUS_PORT=8080 NEXUS_BIND=127.0.0.1 node dist/server/main.js
+```
+
+进程崩溃后重启即可：状态机在启动时按 `recover_policy` 自动恢复（见 `docs/architecture.md`）。需要守护请用 systemd 或容器重启策略，**不要**用无保护的 `nohup`。
+
+## 4. 健康检查与观测
+
+- `GET /healthz`：`{"status":"ok","service":"nexuscontrol","version":"0.1.0",...}`
+- `GET /api/system/metrics`（需登录）：RSS/堆/CPU/内存/磁盘/任务/通知计数；界面「监控与定时」每 5s 刷新。
+- 日志：stdout 结构化 JSON（每请求一行，含 `requestId`、耗时、状态）；慢请求（>1s）单独 `warn`；异常带 `stack`。
+
+## 5. 备份与恢复
+
+- 界面/接口：`POST /api/backups` → 生成 `data/backups/nexus-<UTC>-v<schema>.db`（`VACUUM INTO` + `integrity_check` + sha256 + schema 版本），同时写 `backup_records`。
+- 恢复：`POST /api/backups/restore`（界面会要求输入该备份的主密码）。**主密码不匹配 → 409 `PASSWORD_MISMATCH` + 恢复指引，现有数据不变**；恢复前自动生成 `pre-restore` 快照，恢复失败自动回滚。
+- 命令行离线恢复（仅控制台无法启动时）：`./deploy.sh restore <文件名>`（会先确认，并保存恢复前快照）。
+
+## 6. 故障排查
+
+| 现象 | 可能原因 | 处理 |
+| --- | --- | --- |
+| 启动即退出，提示端口被占用 | `NEXUS_PORT` 被占用 | 换端口或停止占用进程；`EADDRINUSE` 映射为 `PORT_IN_USE` |
+| 容器内 `unable to open database file` | 宿主目录属主不是 10001 | `chown -R 10001:10001 data/` 后重试 |
+| 非回环绑定被拒绝启动 | `NEXUS_BIND=0.0.0.0` 且未设 `NEXUS_ADMIN_PASSWORD` | 设置密码或改回 `127.0.0.1` |
+| 登录总是 401 | 忘记主密码 / Cookie 被 Secure 限制 | 用恢复密钥重置；生产必须 HTTPS |
+| 翻译始终显示原文 | 未配置 `NEXUS_TRANSLATE_BACKEND` 或后端不可达 | 配置 LibreTranslate 兼容地址；查看提示中的原因 |
+| 模型调用 403 | 权限矩阵未授权该 Agent/思考深度 | 在「模型与协议 → 权限矩阵」添加规则（默认拒绝） |
+| 模型调用 504/502 | 上游超时/不可达/返回错误 | 检查 `base_url`、Key、网络；504 为超时（20s） |
+| 公网 webhook 被 403 | 签名或时间戳不合法 | 用 `X-Nexus-Timestamp` + `HMAC-SHA256(ts + '.' + body)`，`X-Nexus-Signature: sha256=<hex>`，时间窗 ±5 分钟 |
+| 匿名接口 429 | 超过 60 req/min/IP | 等待窗口重置；反代场景检查 `NEXUS_TRUST_PROXY` |
+| 服务重启后任务停在 RUNNING | 未走崩溃恢复或被策略阻塞 | 重启会按 `recover_policy` 处理；查看任务 Step 的 `error` 字段 |
+| Windows/容器内存超限 | 并发过高 | 查 `/api/system/metrics` 的 `rssBytes`；压测基线见 `docs/loadtest-report.md` |
+
+## 7. 升级
+
+- 升级前先做一次备份（`POST /api/backups` 或 `./deploy.sh backup`）。
+- 迁移脚本可重复执行（`schema_migrations` 表去重，`CREATE TABLE IF NOT EXISTS`）；禁止降级到旧版本（旧版本不会识别新 schema，需用升级前备份恢复）。
+- 拉取新镜像后 `./deploy.sh up` 会重建容器并保留 `./data`。

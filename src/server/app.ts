@@ -1,0 +1,1008 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AppConfig, loadConfig, publicConfig } from './config.js';
+import { Db } from './db.js';
+import { EventBus } from './events.js';
+import { Faults } from './fault.js';
+import { KeyManager } from './keys.js';
+import { CryptoError } from './crypto.js';
+import { AuditService } from './audit.js';
+import { AuthService } from './auth.js';
+import { TaskService, StateError } from './state.js';
+import { NotificationService } from './notifier.js';
+import { PromptService, PromptValidationError } from './prompts.js';
+import { TranslationService, TranslateRequest } from './translate.js';
+import { ModelGateway, GatewayError, ModelRoute, ThinkingDepth } from './gateway.js';
+import { PermissionService, PermissionError } from './permissions.js';
+import { Orchestrator, Persona } from './orchestrator.js';
+import { UIService } from './uiconfig.js';
+import { BackupService } from './backup.js';
+import { collectMetrics } from './metrics.js';
+import { SchedulerService } from './scheduler.js';
+import { CheckinService } from './checkins.js';
+import { probeServer } from './probe.js';
+import { Ingress } from './ingress.js';
+import { Router, Ctx, HttpError, readBody } from './http.js';
+import { nowIso, parseJson, uuid } from './util.js';
+import { sha256Hex } from './crypto.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export interface VaultEntry {
+  dek: Buffer;
+  keyVersion: number;
+}
+
+export interface AppOptions extends Partial<AppConfig> {
+  env?: NodeJS.ProcessEnv;
+  webDir?: string;
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function logLine(fields: Record<string, unknown>): void {
+  if (process.env.NEXUS_LOG_SILENT === '1') return;
+  process.stdout.write(JSON.stringify({ ts: nowIso(), ...fields }) + '\n');
+}
+
+export interface App {
+  cfg: AppConfig;
+  db: Db;
+  bus: EventBus;
+  keys: KeyManager;
+  auth: AuthService;
+  audit: AuditService;
+  tasks: TaskService;
+  notifier: NotificationService;
+  prompts: PromptService;
+  translate: TranslationService;
+  gateway: ModelGateway;
+  permissions: PermissionService;
+  orchestrator: Orchestrator;
+  ui: UIService;
+  backup: BackupService;
+  scheduler: SchedulerService;
+  checkins: CheckinService;
+  ingress: Ingress;
+  vault: Map<number, VaultEntry>;
+  server: http.Server;
+  port: () => number;
+  start: () => Promise<{ port: number; url: string }>;
+  close: () => Promise<void>;
+  /** 测试辅助：注入一次故障（运行时） */
+  setFault: (name: string, enabled: boolean) => void;
+}
+
+export async function createApp(options: AppOptions = {}): Promise<App> {
+  const cfg: AppConfig = { ...loadConfig(options.env ?? process.env), ...stripUndefined(options), faults: options.faults ?? loadConfig(options.env ?? process.env).faults };
+  const webDir = options.webDir ?? path.resolve(__dirname, '../web');
+
+  const db = new Db(cfg.dataDir);
+  const bus = new EventBus();
+  const faults = new Faults(cfg);
+  const keys = new KeyManager(db);
+  const auth = new AuthService(db, keys, cfg);
+  const audit = new AuditService(db);
+  const tasks = new TaskService(db, bus);
+  const notifier = new NotificationService(db, bus, faults, cfg.retryBaseMs);
+  const prompts = new PromptService(db);
+  const translate = new TranslationService(cfg, faults);
+  const gateway = new ModelGateway(db, cfg, faults, keys);
+  const permissions = new PermissionService(db);
+  const orchestrator = new Orchestrator(db, tasks, gateway, permissions, prompts, faults, bus);
+  const ui = new UIService(db, cfg);
+  const backup = new BackupService(db, cfg, keys);
+  const scheduler = new SchedulerService(db, tasks, orchestrator, notifier, bus);
+  const checkins = new CheckinService(db);
+  const ingress = new Ingress(cfg);
+  const vault = new Map<number, VaultEntry>();
+
+  // ---- 初始化：渠道注册、种子数据、崩溃恢复 ----
+  notifier.registerChannel('inapp');
+  notifier.registerChannel('webhook', async (payload, meta) => {
+    const url = String(meta.url ?? db.get('webhook_url') ?? '');
+    if (!url) throw new Error('未配置 webhook 地址');
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`webhook 返回 HTTP ${res.status}`);
+  });
+  notifier.registerChannel('email');
+  notifier.registerChannel('telegram');
+  notifier.registerChannel('feishu');
+  notifier.start();
+
+  await ui.seed();
+  await checkins.seed();
+  await scheduler.seed();
+  if (!db.get('webhook_secret')) await db.set('webhook_secret', uuid('whsec'));
+  if (!db.get('webhook_url')) await db.set('webhook_url', '');
+
+  const bootstrap = await auth.ensureBootstrap();
+  if (bootstrap.created) {
+    await audit.log({ actor: 'system', action: 'auth.bootstrap', resource: 'user', meta: { source: 'NEXUS_ADMIN_PASSWORD' } });
+  }
+
+  const recoveryReport = await tasks.recoverOnBoot();
+  if (recoveryReport.recovered.length) {
+    logLine({ level: 'info', msg: 'crash_recovery', recovered: recoveryReport.recovered.length });
+  }
+  // 启动后自动续跑被恢复的 rerun 任务（异步，不阻塞启动）
+  setTimeout(() => {
+    void orchestrator.resumeRecovered().catch(() => undefined);
+  }, 50).unref?.();
+
+  const router = new Router();
+  const app: App = {
+    cfg,
+    db,
+    bus,
+    keys,
+    auth,
+    audit,
+    tasks,
+    notifier,
+    prompts,
+    translate,
+    gateway,
+    permissions,
+    orchestrator,
+    ui,
+    backup,
+    scheduler,
+    checkins,
+    ingress,
+    vault,
+    server: undefined as unknown as http.Server,
+    port: () => 0,
+    start: async () => ({ port: 0, url: '' }),
+    close: async () => undefined,
+    setFault: (name: string, enabled: boolean) => {
+      if (enabled) cfg.faults.add(name);
+      else cfg.faults.delete(name);
+    },
+  };
+
+  // ---------------- 认证工具 ----------------
+  const resolveToken = (req: http.IncomingMessage): { token?: string; fromCookie: boolean } => {
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) return { token: authHeader.slice(7).trim(), fromCookie: false };
+    const cookies = parseCookies(req.headers.cookie);
+    return { token: cookies.nexus_session, fromCookie: Boolean(cookies.nexus_session) };
+  };
+
+  const requireAuth = (ctx: Ctx): { userId: number; sessionId: string; kind: 'session' | 'device' } => {
+    if (!ctx.auth) throw new HttpError(401, 'UNAUTHORIZED', '请先登录');
+    return ctx.auth;
+  };
+
+  const requireVault = (userId: number): VaultEntry => {
+    const v = vault.get(userId);
+    if (!v) throw new HttpError(409, 'VAULT_LOCKED', '密钥库已锁定，请重新登录以解锁凭证');
+    return v;
+  };
+
+  // ---------------- 公共 / 认证路由 ----------------
+  router.add('GET', '/healthz', 'public', (ctx) => {
+    ctx.jsonRes(200, { status: 'ok', service: 'nexuscontrol', version: '0.1.0', mode: cfg.mode, time: nowIso() });
+  });
+
+  router.add('GET', '/api/auth/status', 'public', (ctx) => {
+    ctx.jsonRes(200, {
+      service: 'nexuscontrol',
+      initialized: auth.isInitialized(),
+      needsSetup: !auth.isInitialized(),
+      mode: cfg.mode,
+      version: '0.1.0',
+      defaultCredentials: false,
+      config: publicConfig(cfg),
+    });
+  });
+
+  router.add('POST', '/api/auth/setup', 'auth', async (ctx) => {
+    if (auth.isInitialized()) throw new HttpError(409, 'ALREADY_INITIALIZED', '系统已初始化，请直接登录');
+    const password = String(ctx.json?.password ?? '');
+    let recoveryCode: string;
+    try {
+      ({ recoveryCode } = await auth.setup(password));
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_PASSWORD', (err as Error).message);
+    }
+    await audit.log({ requestId: ctx.requestId, actor: 'setup', action: 'auth.setup', resource: 'user', meta: {}, ip: ctx.ip });
+    const login = await auth.login(password, 'setup');
+    const { userId } = auth.validate(login.token)!;
+    const unlocked = await keys.unlock(password);
+    vault.set(userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
+    const maxAge = Math.floor(cfg.sessionTtlHours * 3600);
+    ctx.jsonRes(201, { recoveryCode, token: login.token, expiresAt: login.expiresAt, userId }, {
+      'set-cookie': `nexus_session=${login.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${cfg.isProduction ? '; Secure' : ''}`,
+    });
+  });
+
+  router.add('POST', '/api/auth/login', 'auth', async (ctx) => {
+    const password = String(ctx.json?.password ?? '');
+    if (!password) throw new HttpError(400, 'BAD_REQUEST', '请输入主密码');
+    let login: { token: string; expiresAt: string; userId: number };
+    try {
+      login = await auth.login(password, 'web');
+    } catch (err) {
+      await audit.log({ requestId: ctx.requestId, actor: 'anonymous', action: 'auth.login', outcome: 'denied', ip: ctx.ip, meta: { reason: (err as Error).name } });
+      throw new HttpError(401, 'BAD_PASSWORD', '主密码错误');
+    }
+    const unlocked = await keys.unlock(password);
+    vault.set(login.userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'auth.login', outcome: 'ok', ip: ctx.ip });
+    const maxAge = Math.floor(cfg.sessionTtlHours * 3600);
+    ctx.jsonRes(200, { token: login.token, expiresAt: login.expiresAt, userId: login.userId }, {
+      'set-cookie': `nexus_session=${login.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${cfg.isProduction ? '; Secure' : ''}`,
+    });
+  });
+
+  router.add('POST', '/api/auth/logout', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    if (a.kind === 'session') await auth.logout(a.sessionId);
+    else await auth.revokeDevice(a.sessionId);
+    ctx.jsonRes(200, { ok: true }, { 'set-cookie': 'nexus_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
+  });
+
+  router.add('POST', '/api/auth/recover', 'auth', async (ctx) => {
+    const recoveryCode = String(ctx.json?.recoveryCode ?? '');
+    const newPassword = String(ctx.json?.newPassword ?? '');
+    if (!recoveryCode || !newPassword) throw new HttpError(400, 'BAD_REQUEST', '缺少恢复密钥或新密码');
+    let res: Awaited<ReturnType<typeof auth.recover>>;
+    try {
+      res = await auth.recover(recoveryCode, newPassword);
+    } catch (err) {
+      if (err instanceof CryptoError) throw new HttpError(400, 'BAD_RECOVERY_CODE', err.message);
+      throw new HttpError(400, 'INVALID_PASSWORD', (err as Error).message);
+    }
+    await auth.revokeAllSessions((keys.getUser() as { id: number }).id);
+    await audit.log({ requestId: ctx.requestId, actor: 'recovery', action: 'auth.recover', outcome: 'ok', ip: ctx.ip, meta: { durationMs: Math.round(res.durationMs), reencrypted: res.reencrypted } });
+    ctx.jsonRes(200, { ok: true, newRecoveryCode: res.recoveryCode, durationMs: res.durationMs, reencrypted: res.reencrypted });
+  });
+
+  // ---------------- 连接探测与模式 ----------------
+  router.add('POST', '/api/mode/probe', 'auth', async (ctx) => {
+    const url = String(ctx.json?.url ?? '');
+    const result = await probeServer(url);
+    await audit.log({ requestId: ctx.requestId, actor: 'anonymous', action: 'mode.probe', outcome: result.ok ? 'ok' : 'error', ip: ctx.ip, meta: { url, reasons: result.reasons } });
+    ctx.jsonRes(200, result);
+  });
+
+  // ---------------- 设备授权（阶段 8） ----------------
+  router.add('POST', '/api/device/code', 'auth', async (ctx) => {
+    const res = await auth.startDeviceAuth(String(ctx.json?.client_name ?? 'cli'));
+    ctx.jsonRes(200, res);
+  });
+
+  router.add('POST', '/api/device/token', 'auth', async (ctx) => {
+    const deviceCode = String(ctx.json?.device_code ?? '');
+    const res = await auth.pollDevice(deviceCode);
+    if (res.status === 'authorized') {
+      await audit.log({ requestId: ctx.requestId, actor: 'device', action: 'device.authorized', ip: ctx.ip });
+      ctx.jsonRes(200, { access_token: res.access_token, token_type: 'bearer', expires_in: res.expires_in });
+      return;
+    }
+    const codeMap: Record<string, number> = { pending: 400, slow_down: 400, denied: 403, expired: 400 };
+    ctx.jsonRes(codeMap[res.status] ?? 400, { error: res.status === 'pending' ? 'authorization_pending' : res.status === 'slow_down' ? 'slow_down' : res.status === 'denied' ? 'access_denied' : 'expired_token', error_description: res.error });
+  });
+
+  router.add('POST', '/api/device/approve', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    await auth.approveDevice(String(ctx.json?.userCode ?? ''), a.userId);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'device.approve', outcome: 'ok', ip: ctx.ip });
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/device/deny', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await auth.denyDevice(String(ctx.json?.userCode ?? ''));
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('GET', '/api/device/list', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { devices: auth.listDevices(), sessions: auth.listSessions(1) });
+  });
+
+  router.add('POST', '/api/device/:id/revoke', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await auth.revokeDevice(ctx.params.id);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'device.revoke', resource: ctx.params.id, ip: ctx.ip });
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  // ---------------- 密钥管理（阶段 1.5） ----------------
+  router.add('POST', '/api/auth/change-password', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const oldPassword = String(ctx.json?.oldPassword ?? '');
+    const newPassword = String(ctx.json?.newPassword ?? '');
+    if (!oldPassword || !newPassword) throw new HttpError(400, 'BAD_REQUEST', '缺少旧密码或新密码');
+    let res: Awaited<ReturnType<typeof auth.changePassword>>;
+    try {
+      res = await auth.changePassword(oldPassword, newPassword);
+    } catch (err) {
+      if (err instanceof CryptoError) throw new HttpError(401, 'BAD_PASSWORD', '当前主密码错误');
+      throw new HttpError(400, 'INVALID_PASSWORD', (err as Error).message);
+    }
+    const unlocked = await keys.unlock(newPassword);
+    vault.set(a.userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'auth.change_password', outcome: 'ok', ip: ctx.ip, meta: { durationMs: Math.round(res.durationMs), reencrypted: res.reencrypted, keyVersion: res.keyVersion } });
+    ctx.jsonRes(200, { ok: true, durationMs: res.durationMs, reencrypted: res.reencrypted, newRecoveryCode: res.recoveryCode, keyVersion: res.keyVersion });
+  });
+
+  router.add('POST', '/api/auth/revoke-sessions', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const count = await auth.revokeAllSessions(a.userId, a.sessionId);
+    ctx.jsonRes(200, { ok: true, revoked: count });
+  });
+
+  // ---------------- 模型与协议层（阶段 2） ----------------
+  router.add('GET', '/api/providers', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { providers: gateway.listProviders(), routes: gateway.listRoutes() });
+  });
+
+  router.add('POST', '/api/providers', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    const body = ctx.json ?? {};
+    const p = await gateway.addProvider(
+      {
+        name: String(body.name ?? '').trim(),
+        label: String(body.label ?? body.name ?? '').trim(),
+        protocol: body.protocol,
+        baseUrl: String(body.baseUrl ?? '').trim(),
+        models: Array.isArray(body.models) ? body.models.map(String) : String(body.models ?? '').split(',').map((s: string) => s.trim()).filter(Boolean),
+        apiKey: body.apiKey ? String(body.apiKey) : undefined,
+      },
+      v.dek,
+      v.keyVersion,
+    );
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'provider.create', resource: p.id, ip: ctx.ip, meta: { name: p.name, protocol: p.protocol } });
+    ctx.jsonRes(201, { provider: { id: p.id, name: p.name, label: p.label, protocol: p.protocol, baseUrl: p.base_url, models: parseJson(p.models, []) } });
+  });
+
+  router.add('PUT', '/api/providers/routes', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const routes = Array.isArray(ctx.json?.routes) ? ctx.json.routes : [];
+    for (const r of routes) {
+      if (!['task', 'role', 'default'].includes(r.matchKind)) throw new HttpError(400, 'BAD_REQUEST', 'matchKind 非法');
+      if (!gateway.getProvider(String(r.providerId))) throw new HttpError(400, 'BAD_REQUEST', `供应商不存在: ${r.providerId}`);
+    }
+    await gateway.setRoutes(routes);
+    ctx.jsonRes(200, { ok: true, routes: gateway.listRoutes() });
+  });
+
+  router.add('GET', '/api/prompts', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { layers: prompts.layers() });
+  });
+
+  router.add('PUT', '/api/prompts', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const scope = String(ctx.json?.scope ?? '');
+    if (!['model', 'account', 'session'].includes(scope)) throw new HttpError(400, 'BAD_REQUEST', 'scope 非法');
+    try {
+      await prompts.setLayer(scope as 'model' | 'account' | 'session', String(ctx.json?.scopeId ?? ''), String(ctx.json?.content ?? ''));
+    } catch (err) {
+      if (err instanceof PromptValidationError) throw new HttpError(400, 'INVALID_PROMPT', err.message);
+      throw err;
+    }
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  router.add('POST', '/api/prompts/preview', 'api', (ctx) => {
+    const a = requireAuth(ctx);
+    const merged = prompts.merge({
+      modelId: ctx.json?.modelId ? String(ctx.json.modelId) : undefined,
+      userId: a.userId,
+      sessionId: ctx.json?.sessionId ? String(ctx.json.sessionId) : undefined,
+      variables: { userName: 'admin', userGroups: ['ops'], timeZone: String(ctx.json?.timeZone ?? 'Asia/Shanghai') },
+    });
+    ctx.jsonRes(200, merged);
+  });
+
+  router.add('POST', '/api/translate', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const req = (ctx.json ?? {}) as TranslateRequest;
+    const res = await translate.translate(req);
+    ctx.jsonRes(200, res);
+  });
+
+  router.add('POST', '/api/chat', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const v = requireVault(a.userId);
+    const body = ctx.json ?? {};
+    const agent = String(body.agent ?? 'assistant');
+    const depth = (body.thinkingDepth ?? 'medium') as ThinkingDepth;
+    const providerId = body.providerId ? String(body.providerId) : undefined;
+    const route = providerId ? { providerId, model: String(body.model ?? '') } : gateway.resolveRoute({ role: agent, taskType: body.taskType ? String(body.taskType) : undefined });
+    if (!route) throw new HttpError(400, 'NO_ROUTE', '未找到可用模型路由，请先配置供应商与路由表');
+    const perm = permissions.check({ agent, providerId: route.providerId, capability: 'thinking_depth', value: depth });
+    if (!perm.allowed) {
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'chat', outcome: 'denied', meta: { reason: perm.reason } });
+      throw new HttpError(403, 'PERMISSION_DENIED', perm.reason);
+    }
+    const messages = Array.isArray(body.messages) && body.messages.length ? body.messages : [{ role: 'user', content: String(body.prompt ?? '你好') }];
+    try {
+      const result = await gateway.chat({ providerId: route.providerId, model: route.model, messages, thinkingDepth: depth, thinkingMode: body.thinkingMode !== false, project: body.project, taskId: body.taskId }, v.dek);
+      ctx.jsonRes(200, result);
+    } catch (err) {
+      if (err instanceof GatewayError) throw new HttpError(err.code === 'TIMEOUT' ? 504 : 502, `GATEWAY_${err.code}`, err.message);
+      throw err;
+    }
+  });
+
+  router.add('GET', '/api/usage', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, gateway.usageSummary());
+  });
+
+  // ---------------- 多 Agent 编排（阶段 3） ----------------
+  router.add('GET', '/api/tasks', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { tasks: tasks.listTasks(100) });
+  });
+
+  router.add('POST', '/api/tasks/boot', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const instruction = String(ctx.json?.instruction ?? '').trim();
+    if (!instruction) throw new HttpError(400, 'BAD_REQUEST', '请输入任务指令');
+    const role = ctx.json?.role ? String(ctx.json.role) : undefined;
+    const bundle = await orchestrator.boot(instruction, { role, taskType: ctx.json?.taskType, personaId: ctx.json?.personaId, modelId: ctx.json?.modelId });
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'task.boot', resource: bundle.task.id, ip: ctx.ip, meta: { role: role ?? 'planner' } });
+    const v = vault.get(a.userId);
+    const final = await orchestrator.runTask(bundle.task.id, { dek: v?.dek, thinkingDepth: (ctx.json?.thinkingDepth as ThinkingDepth) ?? 'medium', userId: a.userId });
+    ctx.jsonRes(201, { task: final });
+  });
+
+  router.add('GET', '/api/tasks/:id', 'api', (ctx) => {
+    requireAuth(ctx);
+    const detail = tasks.getTaskDetail(ctx.params.id);
+    if (!detail) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
+    ctx.jsonRes(200, detail);
+  });
+
+  router.add('GET', '/api/personas', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { personas: orchestrator.listPersonas() });
+  });
+
+  router.add('POST', '/api/personas', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const p = ctx.json as Persona;
+    if (!p || typeof p !== 'object') throw new HttpError(400, 'BAD_REQUEST', '人设格式非法');
+    try {
+      const saved = await orchestrator.savePersona(p);
+      ctx.jsonRes(201, { persona: saved });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_PERSONA', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/permissions', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { rules: permissions.list() });
+  });
+
+  router.add('PUT', '/api/permissions', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const agent = String(ctx.json?.agent ?? '').trim();
+    if (!agent) throw new HttpError(400, 'BAD_REQUEST', '缺少 agent');
+    const providerId = ctx.json?.providerId ? String(ctx.json.providerId) : null;
+    const caps = ctx.json?.caps ?? {};
+    if (caps.thinking_depth && (!Array.isArray(caps.thinking_depth) || caps.thinking_depth.some((d: string) => !['low', 'medium', 'high'].includes(d)))) {
+      throw new HttpError(400, 'BAD_REQUEST', 'thinking_depth 仅支持 low/medium/high');
+    }
+    if (caps.budget_usd !== undefined && (typeof caps.budget_usd !== 'number' || caps.budget_usd < 0)) throw new HttpError(400, 'BAD_REQUEST', 'budget_usd 非法');
+    await permissions.setRule(agent, providerId, caps);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'permission.set', resource: agent, meta: { providerId, caps } });
+    ctx.jsonRes(200, { rules: permissions.list() });
+  });
+
+  // ---------------- 福利聚合（阶段 5） ----------------
+  router.add('GET', '/api/checkins', 'api', (ctx) => {
+    requireAuth(ctx);
+    const tz = String(ctx.query.get('tz') || db.get('user_timezone') || 'Asia/Shanghai');
+    ctx.jsonRes(200, { timezone: tz, items: checkins.list(tz) });
+  });
+
+  router.add('POST', '/api/checkins/claim-all', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const tz = String(ctx.query.get('tz') || db.get('user_timezone') || 'Asia/Shanghai');
+    const results = await checkins.claimAll(tz);
+    ctx.jsonRes(200, { results });
+  });
+
+  router.add('POST', '/api/checkins/:id/claim', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const tz = String(ctx.query.get('tz') || db.get('user_timezone') || 'Asia/Shanghai');
+    const res = await checkins.claim(ctx.params.id, tz);
+    if (!res.ok) throw new HttpError(422, 'CLAIM_UNSUPPORTED', res.message);
+    ctx.jsonRes(200, res);
+  });
+
+  // ---------------- 通知中心（阶段 1b） ----------------
+  router.add('GET', '/api/notifications', 'api', async (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { items: await notifier.list(80), deadLetters: await notifier.deadLetters(80), channels: notifier.channels() });
+  });
+
+  router.add('POST', '/api/notifications/test', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const channel = String(ctx.json?.channel ?? 'inapp');
+    const result = await notifier.notify(channel, {
+      id: `manual:${uuid()}`,
+      level: (ctx.json?.level as 'info' | 'warn' | 'error') ?? 'info',
+      title: String(ctx.json?.title ?? '测试通知'),
+      body: String(ctx.json?.body ?? '这是一条来自 NexusControl 的测试通知'),
+      meta: ctx.json?.meta ?? {},
+    });
+    ctx.jsonRes(200, { result });
+  });
+
+  router.add('POST', '/api/notifications/dead-letters/:id/replay', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const result = await notifier.replayDeadLetter(ctx.params.id);
+    if (!result) throw new HttpError(404, 'NOT_FOUND', '死信不存在');
+    ctx.jsonRes(200, { result });
+  });
+
+  // ---------------- 监控 / 定时任务（阶段 9） ----------------
+  router.add('GET', '/api/system/metrics', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, collectMetrics(db));
+  });
+
+  router.add('GET', '/api/jobs', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { jobs: scheduler.listJobs() });
+  });
+
+  router.add('POST', '/api/jobs', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const job = await scheduler.createJob({
+        name: String(ctx.json?.name ?? '').trim(),
+        kind: ctx.json?.kind,
+        schedule: String(ctx.json?.schedule ?? ''),
+        timezone: ctx.json?.timezone ? String(ctx.json.timezone) : undefined,
+        stages: ctx.json?.stages,
+      });
+      ctx.jsonRes(201, { job });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_JOB', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/jobs/:id/run', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const result = await scheduler.runJob(ctx.params.id);
+      ctx.jsonRes(200, result);
+    } catch (err) {
+      throw new HttpError(400, 'JOB_RUN_FAILED', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/jobs/:id/toggle', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const job = await scheduler.setEnabled(ctx.params.id, Boolean(ctx.json?.enabled));
+    if (!job) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
+    ctx.jsonRes(200, { job });
+  });
+
+  router.add('DELETE', '/api/jobs/:id', 'api', async (ctx) => {
+    requireAuth(ctx);
+    await scheduler.deleteJob(ctx.params.id);
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  // ---------------- 备份与恢复（阶段 1.5 / 10） ----------------
+  router.add('GET', '/api/backups', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { backups: backup.list() });
+  });
+
+  router.add('POST', '/api/backups', 'api', async (ctx) => {
+    requireAuth(ctx);
+    const rec = await backup.create('manual', ctx.json?.note ? String(ctx.json.note) : undefined);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'backup.create', resource: rec.id, ip: ctx.ip, meta: { size: rec.size, ok: rec.ok } });
+    ctx.jsonRes(201, { backup: rec });
+  });
+
+  router.add('POST', '/api/backups/restore', 'api', async (ctx) => {
+    const a = requireAuth(ctx);
+    const file = String(ctx.json?.file ?? '');
+    const password = String(ctx.json?.password ?? '');
+    if (!file || !password) throw new HttpError(400, 'BAD_REQUEST', '缺少备份文件或主密码');
+    const res = await backup.restore(file, password);
+    await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'backup.restore', outcome: res.ok ? 'ok' : 'denied', ip: ctx.ip, meta: { file: path.basename(file), code: res.code } });
+    if (!res.ok) {
+      ctx.jsonRes(res.code === 'PASSWORD_MISMATCH' ? 409 : 400, { error: { code: res.code, message: res.message, guidance: res.guidance }, ok: false });
+      return;
+    }
+    const unlocked = await keys.unlock(password);
+    vault.set(a.userId, { dek: unlocked.dek, keyVersion: unlocked.keyVersion });
+    ctx.jsonRes(200, res);
+  });
+
+  // ---------------- 设置概览 ----------------
+  router.add('GET', '/api/settings/overview', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, {
+      timezone: db.get('user_timezone') || 'Asia/Shanghai',
+      webhookSecret: db.get('webhook_secret') || '',
+      webhookUrl: db.get('webhook_url') || '',
+      dataDir: cfg.dataDir,
+      mode: cfg.mode,
+      bind: cfg.bind,
+      translateBackendConfigured: Boolean(cfg.translateBackend),
+      faults: [...cfg.faults],
+      setup: { initialized: auth.isInitialized(), defaultCredentials: false },
+    });
+  });
+
+  router.add('PUT', '/api/settings/overview', 'api', async (ctx) => {
+    requireAuth(ctx);
+    if (ctx.json?.timezone !== undefined) {
+      const tz = String(ctx.json.timezone);
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+      } catch {
+        throw new HttpError(400, 'BAD_TIMEZONE', `时区非法: ${tz}`);
+      }
+      await db.set('user_timezone', tz);
+    }
+    if (ctx.json?.webhookUrl !== undefined) await db.set('webhook_url', String(ctx.json.webhookUrl));
+    ctx.jsonRes(200, { ok: true });
+  });
+
+  // ---------------- 审计 ----------------
+  router.add('GET', '/api/audit', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, {
+      items: audit.query({
+        limit: Number(ctx.query.get('limit') || 100),
+        action: ctx.query.get('action') || undefined,
+        outcome: ctx.query.get('outcome') || undefined,
+        since: ctx.query.get('since') || undefined,
+      }),
+    });
+  });
+
+  // ---------------- 外观与吉祥物（阶段 13） ----------------
+  router.add('GET', '/api/ui/config', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { config: ui.getConfig() });
+  });
+
+  router.add('PUT', '/api/ui/config', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const config = await ui.updateConfig(ctx.json ?? {});
+      ctx.jsonRes(200, { config });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_UI_CONFIG', (err as Error).message);
+    }
+  });
+
+  router.add('POST', '/api/ui/background', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      const saved = await ui.saveBackground(ctx.body);
+      await audit.log({ requestId: ctx.requestId, actor: 'admin', action: 'ui.background', resource: saved.filename, meta: { size: saved.size } });
+      ctx.jsonRes(201, saved);
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_BACKGROUND', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/ui/themes', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { themes: ui.themes() });
+  });
+
+  router.add('PUT', '/api/ui/themes', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      await ui.putTheme({ id: String(ctx.json?.id ?? ''), label: String(ctx.json?.label ?? ''), description: ctx.json?.description ? String(ctx.json.description) : '', css: ctx.json?.css });
+      ctx.jsonRes(200, { ok: true });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_THEME', (err as Error).message);
+    }
+  });
+
+  router.add('GET', '/api/ui/mascots', 'api', (ctx) => {
+    requireAuth(ctx);
+    ctx.jsonRes(200, { mascots: ui.mascots() });
+  });
+
+  router.add('POST', '/api/ui/mascots', 'api', async (ctx) => {
+    requireAuth(ctx);
+    try {
+      await ui.uploadMascot(ctx.json?.pack ?? ctx.json);
+      ctx.jsonRes(201, { ok: true, mascots: ui.mascots() });
+    } catch (err) {
+      throw new HttpError(400, 'INVALID_MASCOT', (err as Error).message);
+    }
+  });
+
+  // 匿名公开配置（白名单构造，ADR-006）
+  router.add('GET', '/api/ui/public', 'public', (ctx) => {
+    ctx.jsonRes(200, ui.publicConfig(), { 'cache-control': 'public, max-age=15' });
+  });
+
+  router.add('GET', '/api/ui/themes/:id/css', 'public', (ctx) => {
+    const css = ui.themeCss(ctx.params.id);
+    if (!css) throw new HttpError(404, 'NOT_FOUND', '主题不存在');
+    ctx.send(200, css, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=60' });
+  });
+
+  router.add('GET', '/api/ui/mascot/:id/sprite/:state', 'public', (ctx) => {
+    const sprite = ui.mascotSprite(ctx.params.id, ctx.params.state);
+    if (!sprite) throw new HttpError(404, 'NOT_FOUND', '吉祥物不存在');
+    if (sprite.type === 'svg') ctx.send(200, sprite.data, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=60' });
+    else ctx.send(200, Buffer.from(String(sprite.data).replace(/^data:[^;]+;base64,/, ''), 'base64'), { 'content-type': 'image/png', 'cache-control': 'public, max-age=60' });
+  });
+
+  router.add('GET', '/api/ui/background/:file', 'public', (ctx) => {
+    const p = ui.backgroundFile(ctx.params.file);
+    if (!p) throw new HttpError(404, 'NOT_FOUND', '背景不存在');
+    const ext = path.extname(p).slice(1);
+    const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+    ctx.send(200, fs.readFileSync(p), { 'content-type': mime, 'cache-control': 'public, max-age=31536000, immutable' });
+  });
+
+  // ---------------- Webhook（阶段 4，签名校验） ----------------
+  router.add(
+    'POST',
+    '/api/webhook/:channel',
+    'webhook',
+    async (ctx) => {
+      const secret = db.get('webhook_secret') ?? '';
+      const sig = String(ctx.req.headers['x-nexus-signature'] ?? '');
+      const ts = String(ctx.req.headers['x-nexus-timestamp'] ?? '');
+      if (!ingress.verifyWebhookSignature(secret, ctx.body, sig, ts)) {
+        await audit.log({ requestId: ctx.requestId, actor: 'webhook', action: 'webhook.rejected', resource: ctx.params.channel, outcome: 'denied', ip: ctx.ip, meta: { reason: 'bad_signature' } });
+        throw new HttpError(403, 'INVALID_SIGNATURE', 'webhook 签名校验失败');
+      }
+      const payload = parseJson<Record<string, unknown>>(ctx.body.toString('utf8'), {});
+      const id = `webhook:${ctx.params.channel}:${sha256Hex(ctx.body).slice(0, 16)}`;
+      await notifier.notify('inapp', { id, level: 'info', title: `来自 ${ctx.params.channel} 的消息`, body: String(payload.text ?? payload.message ?? JSON.stringify(payload).slice(0, 200)), meta: payload });
+      await audit.log({ requestId: ctx.requestId, actor: 'webhook', action: 'webhook.accepted', resource: ctx.params.channel, ip: ctx.ip });
+      ctx.jsonRes(200, { ok: true, id });
+    },
+    { rawBody: true },
+  );
+
+  // ---------------- SSE 事件流 ----------------
+  router.add('GET', '/api/events', 'api', (ctx) => {
+    requireAuth(ctx);
+    const res = ctx.res;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(`event: hello\ndata: ${JSON.stringify({ ts: nowIso() })}\n\n`);
+    const unsub = bus.subscribe((ev) => {
+      try {
+        res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+      } catch {
+        /* 连接已断开 */
+      }
+    });
+    const ping = setInterval(() => {
+      try {
+        res.write(`event: ping\ndata: {"ts":"${nowIso()}"}\n\n`);
+      } catch {
+        /* ignore */
+      }
+    }, 15_000);
+    ping.unref?.();
+    const cleanup = () => {
+      clearInterval(ping);
+      unsub();
+    };
+    ctx.req.on('close', cleanup);
+    ctx.state.hijacked = true;
+  });
+
+  // ---------------- 静态资源 ----------------
+  router.add('GET', '/', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
+  router.add('GET', '/device', 'static', (ctx) => serveStatic(ctx, webDir, 'index.html'));
+  router.add('GET', '/assets/:file', 'static', (ctx) => serveStatic(ctx, webDir, path.join('assets', ctx.params.file)));
+
+  // ---------------- HTTP 服务器 ----------------
+  const server = http.createServer(async (req, res) => {
+    const start = Date.now();
+    const requestId = uuid('req');
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const method = (req.method ?? 'GET').toUpperCase();
+    const ip = ingress.clientIp(req);
+
+    const send = (status: number, body: string | Buffer, headers: Record<string, string> = {}) => {
+      if (res.headersSent) return;
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'x-request-id': requestId, 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', ...headers });
+      res.end(body);
+    };
+    const jsonRes = (status: number, data: unknown, headers: Record<string, string> = {}) => send(status, JSON.stringify(data), headers);
+    const error = (status: number, code: string, message: string, extra: Record<string, unknown> = {}) => jsonRes(status, { error: { code, message, ...extra } });
+
+    const ctx: Ctx = {
+      req,
+      res,
+      method,
+      pathname: url.pathname,
+      url,
+      params: {},
+      query: url.searchParams,
+      requestId,
+      ip,
+      body: Buffer.alloc(0),
+      json: undefined,
+      actor: 'anonymous',
+      state: {},
+      send,
+      jsonRes,
+      error,
+    };
+
+    try {
+      if (method === 'OPTIONS') {
+        send(204, '', { allow: 'GET,POST,PUT,PATCH,DELETE,OPTIONS' });
+        return;
+      }
+      const matched = router.match(method, url.pathname);
+      if (!matched) {
+        error(404, 'NOT_FOUND', `未找到路由 ${method} ${url.pathname}`);
+        return;
+      }
+      ctx.params = matched.params;
+      const route = matched.route;
+
+      // 限流（ADR-005）
+      ingress.checkRate(ip, route.group);
+
+      // 认证与 CSRF（API 组）
+      if (route.group === 'api') {
+        const { token, fromCookie } = resolveToken(req);
+        const session = auth.validate(token);
+        if (!session) throw new HttpError(401, 'UNAUTHORIZED', '未登录或会话已过期');
+        ctx.auth = session;
+        ctx.actor = `user:${session.userId}`;
+        ingress.checkOrigin(req, fromCookie);
+      } else if ((route.group === 'public' || route.group === 'auth' || route.group === 'webhook') && method !== 'GET') {
+        // 匿名写接口若携带会话 cookie，同样校验 Origin/CSRF
+        const { token, fromCookie } = resolveToken(req);
+        if (fromCookie && auth.validate(token)) ingress.checkOrigin(req, true);
+      }
+
+      // 请求体
+      if (!['GET', 'HEAD'].includes(method)) {
+        ctx.body = await readBody(req);
+        if (!route.rawBody && ctx.body.length > 0) {
+          const ct = String(req.headers['content-type'] ?? '');
+          if (ct.includes('application/json') || ctx.body[0] === 0x7b || ctx.body[0] === 0x5b) {
+            try {
+              ctx.json = JSON.parse(ctx.body.toString('utf8'));
+            } catch {
+              throw new HttpError(400, 'INVALID_JSON', '请求体不是合法 JSON');
+            }
+          }
+        }
+      }
+
+      await route.handler(ctx);
+
+      if (!ctx.state.hijacked) {
+        logLine({ level: 'info', requestId, method, path: url.pathname, status: res.statusCode, ms: Date.now() - start, ip });
+      }
+    } catch (err) {
+      if (ctx.state.hijacked) return;
+      if (err instanceof HttpError) {
+        const h: Record<string, string> = err.status === 429 && err.extra?.retryAfter ? { 'retry-after': String(err.extra.retryAfter) } : {};
+        jsonRes(err.status, { error: { code: err.code, message: err.message, ...(err.extra ?? {}) } }, h);
+      } else if (err instanceof PermissionError) {
+        jsonRes(403, { error: { code: 'PERMISSION_DENIED', message: err.message } });
+      } else if (err instanceof CryptoError) {
+        jsonRes(401, { error: { code: err.code, message: err.message } });
+      } else if (err instanceof StateError) {
+        jsonRes(409, { error: { code: 'INVALID_STATE', message: err.message } });
+      } else if (err instanceof GatewayError) {
+        jsonRes(err.code === 'TIMEOUT' ? 504 : 502, { error: { code: `GATEWAY_${err.code}`, message: err.message } });
+      } else {
+        logLine({ level: 'error', requestId, method, path: url.pathname, msg: (err as Error).message, stack: (err as Error).stack });
+        jsonRes(500, { error: { code: 'INTERNAL_ERROR', message: '服务器内部错误', requestId } });
+      }
+    } finally {
+      if (!ctx.state.hijacked) {
+        // 请求级慢查询提示
+        if (Date.now() - start > 1000) logLine({ level: 'warn', msg: 'slow_request', requestId, path: url.pathname, ms: Date.now() - start });
+      }
+    }
+  });
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
+
+  app.server = server;
+
+  app.start = () =>
+    new Promise((resolve, reject) => {
+      server.once('error', (err: NodeJS.ErrnoException) => {
+        if (err.code === 'EADDRINUSE') {
+          reject(new HttpError(409, 'PORT_IN_USE', `端口 ${cfg.port} 已被占用，请更换 NEXUS_PORT 或停止占用该端口的进程`));
+        } else if (err.code === 'EACCES') {
+          reject(new HttpError(403, 'PORT_FORBIDDEN', `无权限监听端口 ${cfg.port}`));
+        } else reject(err);
+      });
+      server.listen(cfg.port, cfg.bind, () => {
+        const addr = server.address();
+        const port = typeof addr === 'object' && addr ? addr.port : cfg.port;
+        resolve({ port, url: `http://${cfg.bind === '0.0.0.0' ? '127.0.0.1' : cfg.bind}:${port}` });
+      });
+    });
+
+  app.port = () => {
+    const addr = server.address();
+    return typeof addr === 'object' && addr ? addr.port : 0;
+  };
+
+  app.close = async () => {
+    notifier.stop();
+    scheduler.stop();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      // 关闭所有 SSE 长连接，避免 close 挂起
+      server.closeAllConnections?.();
+    });
+    await db.close();
+  };
+
+  return app;
+}
+
+function stripUndefined<T extends object>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined && k !== 'env' && k !== 'webDir') (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
+function serveStatic(ctx: Ctx, webDir: string, rel: string): void {
+  const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+  const full = path.join(webDir, safe);
+  if (!full.startsWith(webDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    throw new HttpError(404, 'NOT_FOUND', '资源不存在');
+  }
+  const ext = path.extname(full).slice(1);
+  const mime: Record<string, string> = {
+    html: 'text/html; charset=utf-8',
+    js: 'text/javascript; charset=utf-8',
+    css: 'text/css; charset=utf-8',
+    svg: 'image/svg+xml',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    webp: 'image/webp',
+    json: 'application/json; charset=utf-8',
+    ico: 'image/x-icon',
+  };
+  const headers: Record<string, string> = { 'content-type': mime[ext] ?? 'application/octet-stream', 'cache-control': ext === 'html' ? 'no-cache' : 'public, max-age=60' };
+  if (ext === 'html') {
+    headers['content-security-policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'";
+  }
+  ctx.send(200, fs.readFileSync(full), headers);
+}

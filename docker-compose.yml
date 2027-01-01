@@ -1,0 +1,39 @@
+# 根入口：用 include 拆分基础设施栈与应用栈（Compose v2.20+）
+include:
+  - compose.infra.yml
+
+services:
+  nexus:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nexuscontrol:local
+    container_name: nexuscontrol
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定本机回环；需要对外暴露时在 .env 设置 NEXUS_BIND=0.0.0.0（并要求 NEXUS_ADMIN_PASSWORD 非空）
+      - "${NEXUS_BIND:-127.0.0.1}:${NEXUS_PORT:-8080}:${NEXUS_PORT:-8080}"
+    environment:
+      NEXUS_PORT: "${NEXUS_PORT:-8080}"
+      # 容器内监听 0.0.0.0 才能通过端口映射访问；对宿主机暴露范围由 ports 的绑定地址（默认 127.0.0.1）控制
+      NEXUS_BIND: "0.0.0.0"
+      NEXUS_CONTAINER: "1"
+      NEXUS_DATA_DIR: /data
+      # 仅用于非交互初始化：设置后跳过首次启动向导并记审计日志；未设置且非回环绑定时拒绝启动
+      NEXUS_ADMIN_PASSWORD: "${NEXUS_ADMIN_PASSWORD:-}"
+      NEXUS_TRANSLATE_BACKEND: "${NEXUS_TRANSLATE_BACKEND:-}"
+      NEXUS_TRUST_PROXY: "${NEXUS_TRUST_PROXY:-0}"
+      NEXUS_FAULT_INJECT: "${NEXUS_FAULT_INJECT:-}"
+      NODE_ENV: production
+    volumes:
+      - ./data/sqlite:/data
+      - ./data/backups:/data/backups
+      - ./data/uploads:/data/uploads
+    mem_limit: 256m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.NEXUS_PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
