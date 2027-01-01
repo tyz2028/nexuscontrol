@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NexusControl — 自托管 Agent 控制台</title>
+<meta name="description" content="NexusControl 是开源的自托管 Agent 控制台：插件运行时与市场、内网穿透、SSH、告警预算、Web 终端、全平台安装包。数据与密钥始终在你自己手里。">
+<link rel="icon" type="image/png" href="assets/preview.png">
+<style>
+:root{
+  --bg:#0c1017;
+  --bg-2:#101724;
+  --surface:rgba(255,255,255,.045);
+  --surface-2:rgba(255,255,255,.08);
+  --border:rgba(255,255,255,.12);
+  --text:#eef3fb;
+  --muted:#a7b4c7;
+  --accent:#4f8cff;
+  --accent-2:#7c6bff;
+  --accent-3:#22d3ee;
+  --ok:#34d399;
+  --radius:20px;
+  --radius-sm:12px;
+  --shadow:0 24px 60px rgba(0,0,0,.45);
+  --font:"Inter","SF Pro Display","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#f6f4f0;
+    --bg-2:#ffffff;
+    --surface:rgba(255,255,255,.72);
+    --surface-2:rgba(20,30,50,.05);
+    --border:rgba(20,30,50,.1);
+    --text:#221c16;
+    --muted:#6d6157;
+    --shadow:0 24px 60px rgba(60,45,30,.16);
+  }
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:var(--font);
+  background:var(--bg);
+  color:var(--text);
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+.container{width:min(1120px,92vw);margin:0 auto}
+
+/* 背景装饰（Mochi 式柔和光斑） */
+.orb{position:fixed;border-radius:50%;filter:blur(90px);opacity:.5;pointer-events:none;z-index:0}
+.orb-1{width:560px;height:560px;top:-220px;left:-140px;background:radial-gradient(circle,#4f8cff55,transparent 70%)}
+.orb-2{width:520px;height:520px;top:24vh;right:-200px;background:radial-gradient(circle,#7c6bff44,transparent 70%)}
+.orb-3{width:480px;height:480px;bottom:-180px;left:30vw;background:radial-gradient(circle,#22d3ee2e,transparent 70%)}
+
+/* 导航 */
+nav{
+  position:sticky;top:0;z-index:50;
+  backdrop-filter:blur(18px) saturate(140%);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);
+  background:color-mix(in srgb,var(--bg) 72%,transparent);
+  border-bottom:1px solid var(--border);
+}
+.nav-inner{display:flex;align-items:center;justify-content:space-between;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.2px}
+.brand-dot{width:12px;height:12px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 0 16px var(--accent)}
+.nav-links{display:flex;align-items:center;gap:26px;font-size:14.5px;color:var(--muted)}
+.nav-links a:hover{color:var(--text)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  border-radius:999px;padding:11px 22px;font-size:14.5px;font-weight:600;
+  border:1px solid transparent;cursor:pointer;transition:.22s transform,.22s box-shadow,.22s background;
+  font-family:inherit;
+}
+.btn:hover{transform:translateY(-2px)}
+.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;box-shadow:0 12px 30px color-mix(in srgb,var(--accent) 40%,transparent)}
+.btn-ghost{background:var(--surface);border-color:var(--border);color:var(--text)}
+.btn-ghost:hover{background:var(--surface-2)}
+.nav-cta{padding:9px 18px;font-size:13.5px}
+
+/* Hero */
+header{position:relative;z-index:1;padding:96px 0 72px;text-align:center}
+.hero-badge{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:7px 15px;border-radius:999px;font-size:13px;color:var(--muted);
+  background:var(--surface);border:1px solid var(--border);margin-bottom:28px;
+}
+.hero-badge .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+h1{
+  font-size:clamp(38px,6vw,68px);
+  line-height:1.12;letter-spacing:-.02em;font-weight:800;
+}
+h1 .grad{
+  background:linear-gradient(100deg,var(--accent) 5%,var(--accent-2) 55%,var(--accent-3) 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.hero-sub{
+  margin:26px auto 0;max-width:660px;font-size:clamp(16px,2.1vw,19.5px);
+  color:var(--muted);
+}
+.hero-actions{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:38px}
+.copy-cmd{
+  display:inline-flex;align-items:center;gap:10px;
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  padding:11px 16px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;color:var(--muted);
+  cursor:pointer;transition:.2s;
+}
+.copy-cmd:hover{border-color:var(--accent);color:var(--text)}
+.copy-cmd .copied{color:var(--ok);font-family:var(--font);font-size:12.5px;display:none}
+.hero-badrows{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:30px}
+.hero-badrows span{
+  font-size:12.5px;color:var(--muted);padding:5px 12px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--border);
+}
+
+/* Hero 预览图 */
+.hero-shot{
+  position:relative;z-index:1;margin:64px auto 0;width:min(1080px,94vw);
+  border-radius:var(--radius);overflow:hidden;
+  border:1px solid var(--border);
+  box-shadow:var(--shadow);
+  background:var(--surface);
+}
+.hero-shot img{width:100%}
+.shot-glow{
+  position:absolute;inset:auto 10% -40px 10%;height:80px;
+  background:linear-gradient(90deg,var(--accent),var(--accent-2));
+  filter:blur(60px);opacity:.35;z-index:-1;
+}
+
+/* 分节 */
+section{position:relative;z-index:1;padding:88px 0}
+.eyebrow{
+  font-size:12.5px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--accent);font-weight:700;margin-bottom:12px;
+}
+h2{font-size:clamp(28px,4vw,42px);line-height:1.2;letter-spacing:-.01em;font-weight:800}
+.section-sub{margin-top:16px;max-width:640px;color:var(--muted);font-size:16.5px}
+.section-head{margin-bottom:48px}
+
+/* 功能卡片（Fluent 式卡片 + Mochi 圆角） */
+.grid{display:grid;gap:18px}
+.grid-4{grid-template-columns:repeat(4,1fr)}
+.grid-3{grid-template-columns:repeat(3,1fr)}
+.grid-2{grid-template-columns:repeat(2,1fr)}
+.card{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:26px;
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  transition:.25s transform,.25s border-color,.25s box-shadow;
+}
+.card:hover{transform:translateY(-5px);border-color:color-mix(in srgb,var(--accent) 45%,var(--border));box-shadow:0 18px 44px rgba(0,0,0,.25)}
+.card .ico{
+  width:44px;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+  color:var(--accent);margin-bottom:16px;
+  background:color-mix(in srgb,var(--accent) 16%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);
+}
+.card h3{font-size:17.5px;margin-bottom:8px;font-weight:700}
+.card p{font-size:14.2px;color:var(--muted);line-height:1.72}
+
+/* 界面展示 */
+.shot-tabs{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:26px}
+.shot-tab{
+  padding:9px 18px;border-radius:999px;font-size:13.5px;cursor:pointer;
+  background:var(--surface);border:1px solid var(--border);color:var(--muted);
+  font-family:inherit;transition:.2s;
+}
+.shot-tab.active{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:color-mix(in srgb,var(--accent) 50%,transparent);color:var(--text)}
+.shot-frame{
+  border-radius:var(--radius);overflow:hidden;border:1px solid var(--border);
+  box-shadow:var(--shadow);background:var(--surface);
+}
+.shot-frame img{width:100%}
+
+/* 安装 */
+.install-block{
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  overflow:hidden;
+}
+.install-row{
+  display:grid;grid-template-columns:190px 1fr;align-items:center;gap:18px;
+  padding:18px 24px;border-bottom:1px solid var(--border);
+}
+.install-row:last-child{border-bottom:none}
+.install-row .plat{font-weight:700;font-size:15px;display:flex;align-items:center;gap:10px}
+.install-row .plat small{display:block;font-weight:400;color:var(--muted);font-size:12.5px}
+.install-row code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;
+  color:var(--muted);background:var(--surface-2);padding:10px 14px;border-radius:11px;
+  overflow-x:auto;white-space:nowrap;display:block;
+}
+
+/* 安全 */
+.sec-grid .card .ico{background:color-mix(in srgb,var(--ok) 14%,transparent);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+
+/* 数据条 */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:56px}
+.stat{
+  text-align:center;padding:28px 18px;border-radius:var(--radius);
+  background:var(--surface);border:1px solid var(--border);
+}
+.stat b{display:block;font-size:clamp(26px,3.4vw,38px);letter-spacing:-.02em;
+  background:linear-gradient(120deg,var(--text),color-mix(in srgb,var(--accent) 55%,var(--text)));
+  -webkit-background-clip:text;background-clip:text;color:transparent;}
+.stat span{font-size:13px;color:var(--muted);margin-top:6px;display:block}
+
+/* CTA */
+.cta{
+  text-align:center;padding:72px 32px;border-radius:28px;position:relative;overflow:hidden;
+  background:
+    radial-gradient(1000px 320px at 20% 0%,color-mix(in srgb,var(--accent) 26%,transparent),transparent 65%),
+    radial-gradient(900px 320px at 85% 100%,color-mix(in srgb,var(--accent-2) 24%,transparent),transparent 65%),
+    var(--surface);
+  border:1px solid var(--border);
+}
+.cta h2{max-width:640px;margin:0 auto}
+.cta .section-sub{margin-left:auto;margin-right:auto}
+.cta-actions{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:32px}
+
+/* 页脚 */
+footer{
+  position:relative;z-index:1;border-top:1px solid var(--border);
+  padding:52px 0 64px;margin-top:40px;color:var(--muted);font-size:13.5px;
+}
+.foot-grid{display:flex;flex-wrap:wrap;justify-content:space-between;gap:32px}
+.foot-links{display:flex;flex-wrap:wrap;gap:22px}
+.foot-links a:hover{color:var(--text)}
+
+/* 显现动画 */
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s ease}
+.reveal.show{opacity:1;transform:none}
+
+/* 响应式 */
+@media (max-width:960px){
+  .grid-4{grid-template-columns:repeat(2,1fr)}
+  .grid-3{grid-template-columns:repeat(2,1fr)}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .nav-links{display:none}
+}
+@media (max-width:640px){
+  header{padding:64px 0 48px}
+  section{padding:64px 0}
+  .grid-4,.grid-3,.grid-2{grid-template-columns:1fr}
+  .install-row{grid-template-columns:1fr}
+  .hero-actions .btn{width:100%}
+}
+</style>
+</head>
+<body>
+
+<div class="orb orb-1"></div>
+<div class="orb orb-2"></div>
+<div class="orb orb-3"></div>
+
+<nav>
+  <div class="container nav-inner">
+    <a class="brand" href="#top"><span class="brand-dot"></span>NexusControl</a>
+    <div class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#showcase">界面</a>
+      <a href="#install">安装</a>
+      <a href="#security">安全</a>
+      <a href="#oss">开源</a>
+    </div>
+    <a class="btn btn-primary nav-cta" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">GitHub ★</a>
+  </div>
+</nav>
+
+<header id="top">
+  <div class="container">
+    <div class="hero-badge"><span class="dot"></span>v0.2.x · 开源可自托管 · MIT 许可</div>
+    <h1>把 Agent 基础设施<br>收进一个<span class="grad">自己的控制台</span></h1>
+    <p class="hero-sub">
+      NexusControl 是自托管 Agent 控制台——控制层，不是渲染层。模型路由、多 Agent 编排、插件运行时、
+      内网穿透、远程节点、告警预算、Web 终端与全平台安装包，数据与密钥始终在你自己手里。
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#install">立即安装</a>
+      <button class="copy-cmd" id="copyMain" type="button">
+        <span id="copyMainText">npm install -g nexuscontrol</span>
+        <span class="copied" id="copyMainDone">已复制 ✓</span>
+      </button>
+      <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载全平台安装包</a>
+    </div>
+    <div class="hero-badrows">
+      <span>npm 一键安装</span>
+      <span>Docker 镜像</span>
+      <span>Windows 安装器</span>
+      <span>deb / rpm</span>
+      <span>Android APK</span>
+      <span>iOS / PWA</span>
+      <span>插件市场</span>
+    </div>
+    <div class="hero-shot">
+      <div class="shot-glow"></div>
+      <img src="assets/03-dashboard.png" alt="NexusControl 总览仪表盘" width="1440" height="900">
+    </div>
+    <div class="stats">
+      <div class="stat reveal"><b>80+</b><span>单元与集成测试</span></div>
+      <div class="stat reveal"><b>11</b><span>Playwright E2E</span></div>
+      <div class="stat reveal"><b>12+</b><span>发行产物（全平台）</span></div>
+      <div class="stat reveal"><b>256 MiB</b><span>进程内存硬上限</span></div>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="eyebrow">Core Features · 核心能力</div>
+      <h2>你的 Agent 基础设施，<br>一站式接管</h2>
+      <p class="section-sub">从插件沙箱到公网隧道，从预算告警到 Web 终端——控制台把散落各处的 Agent 运维能力收进同一个面板。</p>
+    </div>
+    <div class="grid grid-4">
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v3.5H21"/></svg></div><h3>插件运行时与市场</h3><p>Ed25519 验签、--permission 子进程 + vm 沙箱；能力权限逐项人工审批。官方市场一键安装，支持自建索引。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 4 5.6 4 9s-1.4 6.4-4 9c-2.6-2.6-4-5.6-4-9s1.4-6.4 4-9z"/></svg></div><h3>内网穿透隧道</h3><p>内置 cloudflared 免登录 Quick Tunnel，一键获得 https 公网地址，状态实时推送；也可绑定 0.0.0.0 供局域网使用。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8 20.5h8M12 16.5v4"/></svg></div><h3>SSH / 节点 / 连接器</h3><p>SSH 凭证加密存储、远程执行与端口转发；节点健康探测；GitHub / GitLab / HTTP 连接器带 SSRF 防护与同源校验。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a10 10 0 0 1 15 0"/><path d="M7.5 13.2a6 6 0 0 1 9 0"/><circle cx="12" cy="17" r="1.6"/><path d="M12 18.5V21"/></svg></div><h3>告警与用量预算</h3><p>阈值预算幂等触发，告警分发到站内、Webhook、Telegram 与飞书；通知 at-least-once，退避重投与死信。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><h3>多目标备份</h3><p>VACUUM INTO 一致性快照，分发到本地 / WebDAV / S3（SigV4）；保留策略自动清理审计、日志与历史备份。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 14h12"/></svg></div><h3>Web 终端</h3><p>浏览器内 Shell，会话鉴权 + 同源校验，命令与输出留痕；无 PTY 环境自动降级为行模式。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="2.5"/><path d="M9 7V4.5M15 7V4.5M8.5 12h7M8.5 15h4"/></svg></div><h3>模型与多 Agent</h3><p>OpenAI ↔ Anthropic ↔ Ollama 协议网关、路由表、三层提示词、三维权限矩阵、Boot 编排与人设体系。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div><h3>PWA 与移动端</h3><p>可安装到主屏幕的离线壳；Android / iOS / 鸿蒙原生壳；暗色卡片仪表盘，中英双语，移动端底部 Tab。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="showcase">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="eyebrow">Showcase · 界面一览</div>
+      <h2>看得见的控制力</h2>
+      <p class="section-sub">暗色卡片式仪表盘，桌面左侧导航 + 移动端底部 Tab；外观支持 Fluent 云母、Mochi 软糖等多套主题与五态吉祥物。</p>
+    </div>
+    <div class="shot-tabs reveal">
+      <button class="shot-tab active" data-src="assets/03-dashboard.png">总览仪表盘</button>
+      <button class="shot-tab" data-src="assets/11-plugins.png">插件运行时与市场</button>
+      <button class="shot-tab" data-src="assets/12-infra.png">基础设施 / 隧道</button>
+      <button class="shot-tab" data-src="assets/13-ops.png">运维 / 终端 / 诊断</button>
+      <button class="shot-tab" data-src="assets/04-models.png">模型与协议</button>
+      <button class="shot-tab" data-src="assets/14-mobile-plugins.png">移动端</button>
+    </div>
+    <div class="shot-frame reveal">
+      <img id="shotImg" src="assets/03-dashboard.png" alt="NexusControl 界面截图">
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="eyebrow">Install · 全平台安装</div>
+      <h2>装到哪，都有一条命令</h2>
+      <p class="section-sub">每次发布都附全平台安装包与 SHA-256 校验和，npm / Docker / 系统包 / 移动端一应俱全。</p>
+    </div>
+    <div class="install-block reveal">
+      <div class="install-row">
+        <div class="plat">npm <small>Linux / macOS / Windows</small></div>
+        <code>npm install -g nexuscontrol &amp;&amp; nexuscontrol --tunnel</code>
+      </div>
+      <div class="install-row">
+        <div class="plat">Docker <small>任意服务器</small></div>
+        <code>docker run -d -p 8080:8080 -e NEXUS_ADMIN_PASSWORD='你的强密码123' -v nexus-data:/data ghcr.io/tyz2028/nexuscontrol:latest</code>
+      </div>
+      <div class="install-row">
+        <div class="plat">Linux <small>deb / rpm / 预构建包</small></div>
+        <code>curl -fsSL https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.sh | sh</code>
+      </div>
+      <div class="install-row">
+        <div class="plat">Windows <small>PowerShell</small></div>
+        <code>irm https://raw.githubusercontent.com/tyz2028/nexuscontrol/main/scripts/install.ps1 | iex</code>
+      </div>
+      <div class="install-row">
+        <div class="plat">移动端 <small>Android APK / iOS / PWA</small></div>
+        <code>Releases 页下载 APK 侧载；iOS 用 Safari「添加到主屏幕」；或自签未签名 IPA</code>
+      </div>
+    </div>
+    <div class="grid grid-2" style="margin-top:18px">
+      <div class="card reveal">
+        <h3>绑定 0.0.0.0 + 公网隧道</h3>
+        <p>运行 <b>nexuscontrol --tunnel</b> 会强制绑定 0.0.0.0 并自动下载 cloudflared，获得形如 https://xxx.trycloudflare.com 的公网地址；需先设置强主密码，否则进程拒绝启动。</p>
+      </div>
+      <div class="card reveal">
+        <h3>环境体检</h3>
+        <p>运行 <b>nexuscontrol doctor</b>：检查 Node 版本、数据目录、SQLite 完整性与 WAL、端口占用、公网暴露面与隧道二进制，✔/✘ 一目了然。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="security">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="eyebrow">Privacy &amp; Security · 安全与隐私</div>
+      <h2>数据在你手里，<br>才叫自托管</h2>
+      <p class="section-sub">无默认凭据、无后门。主密码本地派生密钥、凭证加密存储、插件逐项授权，所有敏感动作都留审计。</p>
+    </div>
+    <div class="grid grid-4 sec-grid">
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><circle cx="12" cy="15.5" r="1.4"/></svg></div><h3>密钥链</h3><p>Argon2id(64MiB) 派生 KEK 包裹随机 DEK，供应商 Key / SSH 凭证 / 备份密钥全部密文存储，改密全量重加密。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></div><h3>插件沙箱</h3><p>子进程 Node 权限模型 + vm 隔离，网络只经白名单 ctx.fetch；net:fetch 等能力必须在控制台人工审批。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/><path d="M13.5 7.5l3 3"/></svg></div><h3>签名链</h3><p>市场索引与插件包均 Ed25519 签名，内置带有效期的可信公钥，解包防路径穿越，sha256 逐包校验。</p></div>
+      <div class="card reveal"><div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-2.5-1.6L13 21l-2.5-1.6L8 21l-2-1.2z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div><h3>审计与恢复</h3><p>登录、插件安装、审批、备份恢复全部落审计；恢复密钥可重置主密码；备份密码不匹配显式拒绝并给指引。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="oss">
+  <div class="container">
+    <div class="cta reveal">
+      <div class="eyebrow" style="justify-content:center">Open Source · 开源</div>
+      <h2>Clone 下来，跑起来，<br>就是你的控制台</h2>
+      <p class="section-sub">MIT 许可，Issue / PR 模板、贡献指南、安全披露与 ADR 齐全；插件市场独立仓库可自建。</p>
+      <div class="cta-actions">
+        <a class="btn btn-primary" href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">⭐ Star on GitHub</a>
+        <a class="btn btn-ghost" href="https://github.com/tyz2028/nexuscontrol/releases/latest" target="_blank" rel="noopener">下载 v0.2.x</a>
+        <a class="btn btn-ghost" href="https://www.npmjs.com/package/nexuscontrol" target="_blank" rel="noopener">npm 包主页</a>
+        <a class="btn btn-ghost" href="https://github.com/tyz2028/nexus-plugins" target="_blank" rel="noopener">插件市场</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container foot-grid">
+    <div>
+      <div class="brand" style="font-size:15px"><span class="brand-dot"></span>NexusControl</div>
+      <p style="margin-top:10px;max-width:340px">自托管 Agent 控制台 · 控制层，不是渲染层。<br>© 2027 NexusControl Contributors · MIT</p>
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/tyz2028/nexuscontrol" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/README.md" target="_blank" rel="noopener">README</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/CHANGELOG.md" target="_blank" rel="noopener">更新日志</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">参与贡献</a>
+      <a href="https://github.com/tyz2028/nexuscontrol/blob/main/SECURITY.md" target="_blank" rel="noopener">安全披露</a>
+      <a href="https://github.com/tyz2028/nexus-plugins" target="_blank" rel="noopener">插件市场</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+// 复制安装命令
+const copyBtn = document.getElementById('copyMain');
+const copyText = document.getElementById('copyMainText');
+const copyDone = document.getElementById('copyMainDone');
+copyBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(copyText.textContent.trim());
+    copyDone.style.display = 'inline';
+    setTimeout(() => (copyDone.style.display = 'none'), 1600);
+  } catch (_) {}
+});
+
+// 截图切换
+const shotImg = document.getElementById('shotImg');
+document.querySelectorAll('.shot-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.shot-tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    shotImg.src = tab.dataset.src;
+  });
+});
+
+// 滚动显现
+const io = new IntersectionObserver(
+  (entries) => entries.forEach((e) => e.isIntersecting && e.target.classList.add('show')),
+  { threshold: 0.12 }
+);
+document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+</script>
+</body>
+</html>

@@ -85,7 +85,7 @@ docker run -d --name nexus -p 8080:8080 \
 | 保留策略与多目标备份 | 运维 | 审计/通知/日志/备份自动清理；备份同步到本地 / WebDAV / S3（SigV4） |
 | Web 终端 | 运维 | 浏览器内 Shell，Cookie 会话 + 同源校验，日志留痕；无 PTY 环境自动降级为行模式 |
 | 诊断 | 运维 | `nexuscontrol doctor` 与页面「诊断」：数据库完整性、WAL、磁盘、内存、绑定暴露面、隧道二进制、通知死信 |
-| 外观与吉祥物 | 外观中心 | CSS 变量契约主题（切换不刷新）、背景图魔数校验、五态吉祥物、自定义包校验、匿名配置白名单过滤 |
+| 外观与吉祥物 | 外观中心 | CSS 变量契约主题（切换不刷新）：深空黑 / 午夜紫 / 松林绿 / 晨雾白 + **Fluent 云母** / **Mochi 软糖**（灵感来自 [FluentPy](https://github.com/XDDXMT/FluentPy) 与 [mochi-compose](https://github.com/feice11/mochi-compose)）；背景图魔数校验、五态吉祥物、自定义包校验 |
 | 移动端与 PWA | 全局 | 底部 Tab 导航、Android/iOS 原生壳、离线壳缓存、可安装到主屏幕 |
 
 界面：暗色卡片式仪表盘，桌面左侧导航 + 右侧内容区，移动端（≤820px）底部 Tab；中/英文切换。
@@ -101,6 +101,8 @@ docker run -d --name nexus -p 8080:8080 \
 | ![移动端插件](docs/screenshots/14-mobile-plugins.png) | ![移动端运维](docs/screenshots/15-mobile-ops.png) |
 
 更多截图（首次向导、恢复密钥、模型、任务、监控、外观、设置、移动端总览）见 [`docs/screenshots`](docs/screenshots)。
+
+> 产品介绍页：[`site/index.html`](site/index.html)（单文件静态页，浏览器直接打开即可，也可部署到 GitHub Pages）。风格参照 WorkBuddy 介绍页的分区叙事，并融合 FluentPy / mochi-compose 的 Fluent 云母与 Mochi 软糖视觉语言。
 
 ---
 

@@ -2,6 +2,13 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，每个版本由 GitHub Actions 自动发布到 npm、GitHub Releases 与 GHCR。
 
+## [0.2.2] - 2027-01-01
+
+### 新增
+
+- **外观主题**：新增「Fluent 云母」（微软 Fluent 风格、小圆角）与「Mochi 软糖」「Mochi 夜晚」（mochi-compose 风格、超大圆角、柔和阴影）三套内置主题，外观中心一键切换；灵感来自 [FluentPy](https://github.com/XDDXMT/FluentPy) 与 [mochi-compose](https://github.com/feice11/mochi-compose)。
+- **产品介绍页**：新增 `site/index.html` 单文件静态介绍页（参照 WorkBuddy 分区叙事：Hero / 核心能力 / 界面展示 / 全平台安装 / 安全 / 开源 CTA），可直接用浏览器打开或部署到 GitHub Pages。
+
 ## [0.2.1] - 2027-01-01
 
 ### 修复

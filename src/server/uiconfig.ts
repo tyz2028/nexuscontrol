@@ -101,6 +101,24 @@ export const BUILTIN_THEMES: { id: string; label: string; description: string; c
     description: '浅色主题（高对比）',
     css: `html[data-theme="light"]{--bg:#f4f6fb;--surface:#ffffff;--surface-2:#eef2f9;--border:#d9e0ee;--accent:#2563eb;--accent-2:#0ea5e9;--text:#101828;--muted:#5b6b85;--ok:#059669;--warn:#b45309;--err:#dc2626;--radius:14px}`,
   },
+  {
+    id: 'fluent',
+    label: 'Fluent 云母',
+    description: '微软 Fluent 风格：云母深灰、小圆角、强调色高亮（灵感来自 FluentPy）',
+    css: `html[data-theme="fluent"]{--bg:#1d2025;--surface:#262a30;--surface-2:#2f343c;--border:#3d434d;--accent:#4cc2ff;--accent-2:#60cdff;--text:#f3f6fa;--muted:#a0aab8;--ok:#6ccb5f;--warn:#fce100;--err:#ff99a4;--radius:8px}`,
+  },
+  {
+    id: 'mochi',
+    label: 'Mochi 软糖',
+    description: 'Mochi 风格：暖白纸感、超大圆角、柔和阴影与 iOS 蓝（灵感来自 mochi-compose）',
+    css: `html[data-theme="mochi"]{--bg:#f7f4f0;--surface:#fffdfa;--surface-2:#f0eae2;--border:#e4d9cc;--accent:#0a84ff;--accent-2:#5e5ce6;--text:#29241e;--muted:#8d8172;--ok:#2fb268;--warn:#e8940a;--err:#e5484d;--radius:20px}`,
+  },
+  {
+    id: 'mochi-night',
+    label: 'Mochi 夜晚',
+    description: 'Mochi 暗色变体：深棕夜色、液态玻璃质感、大圆角',
+    css: `html[data-theme="mochi-night"]{--bg:#1c1917;--surface:#262220;--surface-2:#2f2a27;--border:#3c3531;--accent:#409cff;--accent-2:#7a7aff;--text:#f4efea;--muted:#a89c90;--ok:#4ac47d;--warn:#f0a13c;--err:#f0605e;--radius:20px}`,
+  },
 ];
 
 /** 内置吉祥物：5 种情绪状态的内联 SVG（无外部资源） */
