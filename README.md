@@ -55,7 +55,7 @@ docker run -d --name nexus -p 8080:8080 \
 | Windows x64 | `nexuscontrol-vX.Y.Z-windows-x64-setup.exe` | NSIS 安装器，内置 Node 运行时、开始菜单/桌面快捷方式 |
 | Windows x64 便携 | `nexuscontrol-vX.Y.Z-windows-x64.zip` | 双击 `nexuscontrol.cmd`，首次运行自动装依赖 |
 | macOS | `nexuscontrol-vX.Y.Z-macos-universal.tar.gz` | 需本机 Node 22+，附 LaunchAgent 模板 |
-| Android 5.0+ | `nexuscontrol-vX.Y.Z-android.apk` | 原生 WebView 客户端，debug 签名可直接侧载，填服务器地址即可 |
+| Android 7.0+ | `nexuscontrol-vX.Y.Z-android.apk` | 原生 WebView 客户端，debug 签名可直接侧载，填服务器地址即可 |
 | iOS 16+ | `nexuscontrol-vX.Y.Z-ios-unsigned.ipa` | 未签名包需自签；更简单的做法是 Safari 打开控制台「添加到主屏幕」走 PWA |
 | HarmonyOS | `nexuscontrol-vX.Y.Z-harmony-source.zip` | ArkTS 工程源码，DevEco Studio 打开签名构建 HAP |
 | 浏览器 / 桌面 | PWA | 控制台自带 manifest + Service Worker，可离线打开壳并安装为应用 |

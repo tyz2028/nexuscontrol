@@ -2,6 +2,15 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，每个版本由 GitHub Actions 自动发布到 npm、GitHub Releases 与 GHCR。
 
+## [0.2.1] - 2027-01-01
+
+### 修复
+
+- **Android APK 构建**：不再使用 `android-actions/setup-android`（其 `sdkmanager "tools"` 在最新 runner 上已不可用），改为直接使用 runner 预装 Android SDK 并在缺失时按需安装 `platforms;android-34` 与 `build-tools;34.0.0`；APK 现已随 Release 发布（`versionName=0.2.1`、`versionCode=201`）。
+- **iOS 未签名 IPA 构建**：部署目标从 iOS 14 提升到 iOS 16，匹配 SwiftUI API（`ultraThinMaterial`、`borderedProminent` 等）；IPA 现已随 Release 发布。
+- **npm 发布确认**：发布步骤改为轮询 registry 等待版本可获取（新版本入库有 1–3 分钟传播延迟），避免误报窗口。
+- **npm 12 安装体验**：`bin/nexuscontrol.mjs` 首次启动自动补装 better-sqlite3 预编译二进制并给出明确修复指引；`install.sh` / `install.ps1` 自动为 npm 12+ 追加 `--allow-scripts`。
+
 ## [0.2.0] - 2027-01-01
 
 ### 新增

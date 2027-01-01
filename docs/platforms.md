@@ -113,7 +113,7 @@ NEXUS_ADMIN_PASSWORD='你的强密码123' ./bin/nexuscontrol --tunnel
 
 ---
 
-## 4. Android
+## 4. Android（7.0+/minSdk 24）
 
 ### 4.1 APK（`nexuscontrol-vX.Y.Z-android.apk`）
 

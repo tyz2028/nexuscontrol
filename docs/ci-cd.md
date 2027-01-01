@@ -100,7 +100,8 @@ push main / PR ──► verify（类型检查 · 单测 · 构建 · npm 包内
 | `v0.1.0` | 首次发布：校验通过，产出发行包 + `.sha256`、GHCR 镜像、GitHub Release |
 | `v0.1.1` | 验证自动递增 patch、自动生成 `chore(release): v0.1.1 [skip ci]` 提交 |
 | `v0.1.2` | 修复发行包误带空 `release/` 目录 |
-| `v0.2.0` | 七 job 流水线：全平台安装包、Android APK、iOS 未签名 IPA、npm 发布、插件/隧道等新功能 |
+| `v0.2.0` | 七 job 流水线：全平台安装包、npm 发布（`nexuscontrol@0.2.0` 可安装）、插件/隧道等新功能；Android/iOS 构建失败但被 `always()` 兜底，未阻塞发布 |
+| `v0.2.1` | 修复 Android SDK 与 iOS 部署目标后七 job 全绿：Release 同时包含 APK 与未签名 IPA，npm `latest` 指向 `0.2.1`，校验和验证通过 |
 
 ## 本地等价检查
 
