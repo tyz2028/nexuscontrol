@@ -25,7 +25,7 @@
   "devDependencies": {
     "@playwright/test": "^1.50.1",
     "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^22.13.1",
+    "@types/node": "^26.6.12",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.2",
     "tsx": "^4.19.2",
