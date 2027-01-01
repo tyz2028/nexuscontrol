@@ -85,6 +85,13 @@ cp .env.example .env    # 修改 NEXUS_ADMIN_PASSWORD / NEXUS_BIND / NEXUS_TRANS
 - 回滚：`gh release edit vX.Y.Z --draft` 下架页面，或直接推荐用户部署上一个 tag 的资产/镜像；数据层回滚按 `docs/deployment.md` 的备份恢复流程执行。
 - 发布失败排查顺序：`verify` 类型检查/单测 → 版本提交推送（分支保护/令牌权限）→ GHCR 登录与 `packages: write` → `gh release create` 的 `contents: write`。
 
+## 已跑通的发布记录
+
+| 触发提交 | 版本 | 说明 |
+| --- | --- | --- |
+| `25c5ddb` | `v0.1.0` | 首次发布：校验通过，产出发行包 + `.sha256`、GHCR `v0.1.0`/`latest` 镜像、GitHub Release |
+| 本文档补充（第二次推送） | `v0.1.1` | 验证自动递增 patch + 版本提交 + 再次发布 |
+
 ## 本地等价检查
 
 推送前本地跑一遍与 `verify` 相同的步骤（`npm ci && npx tsc --noEmit && npx vitest run && npm run build`），并可用 `gh workflow run "CI & Release" --repo tyz2028/nexuscontrol` 手动触发验证。
