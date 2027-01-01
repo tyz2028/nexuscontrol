@@ -26,7 +26,7 @@ jobs:
       NEXUS_MASTER_KEY: ${{ github.event.inputs.master_key }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: 校验 Secrets 并部署 Edge
